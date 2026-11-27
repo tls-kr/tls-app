@@ -44,11 +44,14 @@ declare namespace tls="http://hxwd.org/ns/1.0";
  : Fire-and-forget page visit recording.
  :)
 declare function ah:record-visit($request as map(*)) {
-    let $sid := ($request?parameters?location, "")[1]
     let $user := sm:id()//sm:real/sm:username/text()
-    let $seg := if ($sid) then lu:get-seg($sid) else ()
     return
-        if (exists($seg) and not ($user = 'guest')) then (lvs:record-visit($seg), "ok") else "skip"
+    if (not($user = 'guest')) then
+    let $sid := ($request?parameters?location, "")[1]
+    let $seg := if ($sid) then lu:get-seg($sid, false()) else ()
+    return
+        if (exists($seg)) then (lvs:record-visit($seg), "ok") else "skip"
+    else "skip"
 };
 
 (:~

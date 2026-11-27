@@ -40,9 +40,12 @@ $(function() {
   }
   catch (err) {}
   get_swls();
-  // Record visit asynchronously so the DB write doesn't block the initial render
-  var _vsid = new URLSearchParams(window.location.search).get('location');
-  if (_vsid) { $.get('api/record_visit?location=' + encodeURIComponent(_vsid)); }
+  // Record the segment displayed in the local text view.
+  const segmentId = $('#results .mark:first > .zh').attr('id');
+  const mode = new URLSearchParams(window.location.search).get('mode');
+  if (segmentId && mode !== 'remote') {
+    $.get('api/record_visit', { location: segmentId });
+  }
   // Lazy-load the TOC on first dropdown open. get_toc is a heavyweight
   // query (cold cache is seconds; prod has hit Cloudflare's 100s limit)
   // and most readers never open the menu. Fetch on demand: user clicks
