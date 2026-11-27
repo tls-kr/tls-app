@@ -99,7 +99,10 @@ declare function ow:title($work as element(work)) as xs:string {
   return string($work/@title) ||
     (if ($work/@type = 'annotation') then
       ' (' || $count || ' ' || (if ($count = 1) then 'annotation' else 'annotations') || ')'
-     else '')
+     else if ($work/@type = 'translation') then 
+      ' (' || $count || ' ' || (if ($count = 1) then 'translation' else 'translations') || ')'
+    else     
+     '')
 };
 
 declare function ow:bib($work as element(work), $url as xs:string) as xs:string {

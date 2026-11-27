@@ -74,6 +74,7 @@ public final class OrcidFilter implements Filter {
     private String clientSecret;
     private String redirectUri;
     private String callbackHost;
+    private String appPath;
     private String base;
     private Path linksPath;
     private String configurationError;
@@ -83,7 +84,14 @@ public final class OrcidFilter implements Filter {
             clientId = required("TLS_ORCID_CLIENT_ID");
             clientSecret = required("TLS_ORCID_CLIENT_SECRET");
             redirectUri = required("TLS_ORCID_REDIRECT_URI");
-            try { callbackHost = new URL(redirectUri).getHost(); }
+            try {
+                URL callback = new URL(redirectUri);
+                callbackHost = callback.getHost();
+                String path = callback.getPath();
+                if (!path.endsWith("/orcid/callback"))
+                    throw new ServletException("TLS_ORCID_REDIRECT_URI must end in /orcid/callback");
+                appPath = path.substring(0, path.length() - "orcid/callback".length());
+            }
             catch (IOException ex) { throw new ServletException("TLS_ORCID_REDIRECT_URI is invalid"); }
             linksPath = Paths.get(required("TLS_ORCID_LINKS_PATH"));
             Path linksParent = linksPath.toAbsolutePath().getParent();
@@ -93,8 +101,6 @@ public final class OrcidFilter implements Filter {
                 throw new ServletException("TLS_ORCID_LINKS_PATH file must be writable by eXist-db");
             base = "sandbox".equals(System.getenv("TLS_ORCID_ENV"))
                     ? "https://sandbox.orcid.org" : "https://orcid.org";
-            if (!redirectUri.endsWith("/orcid/callback"))
-                throw new ServletException("TLS_ORCID_REDIRECT_URI must end in /orcid/callback");
         } catch (ServletException ex) {
             configurationError = ex.getMessage();
             config.getServletContext().log("TLS ORCID disabled: " + configurationError);
@@ -240,7 +246,7 @@ public final class OrcidFilter implements Filter {
         session.setAttribute(SUBJECT, new SubjectAccreditedImpl((AbstractAccount) account, this));
         session.setAttribute("org.hxwd.tls.user", account.getName());
         session.setAttribute(ORCID, orcid);
-        res.sendRedirect(req.getContextPath() + "/apps/tls-app/index.html");
+        res.sendRedirect(appPath + "index.html");
     }
 
     private void linkConflict(HttpServletRequest req, HttpServletResponse res, String heading, String guidance)
@@ -248,7 +254,7 @@ public final class OrcidFilter implements Filter {
         res.setStatus(HttpServletResponse.SC_CONFLICT);
         res.setCharacterEncoding(StandardCharsets.UTF_8.name());
         res.setContentType("text/html");
-        String app = req.getContextPath() + "/apps/tls-app/";
+        String app = appPath;
         try (PrintWriter out = res.getWriter()) {
             out.print("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
                     + "<title>ORCID connection already exists</title>"
@@ -351,7 +357,7 @@ public final class OrcidFilter implements Filter {
         }
         clearLink(username);
         session.removeAttribute(ORCID);
-        res.sendRedirect(req.getContextPath() + "/apps/tls-app/settings.html");
+        res.sendRedirect(appPath + "settings.html");
     }
 
     private Properties readLinks() throws IOException {
