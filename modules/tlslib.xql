@@ -702,6 +702,18 @@ declare function tlslib:display-chunk($targetseg as node(), $model as map(*), $p
       $usergroups := sm:get-user-groups($user),
       $show-variants := xs:boolean(1),
       $tr := ltr:get-translations($model?textid),
+      $facs-editions := distinct-values(
+        ($pb | $targetseg/ancestor::tei:div[1]//tei:pb)
+          [normalize-space(@facs) != "" and normalize-space(@ed) != ""]/@ed
+      ),
+      $menu := map:merge((
+        $tr,
+        for $edition in $facs-editions
+        return map:entry(
+          "facs_" || $edition,
+          ("dummy", $edition, string($targetseg/@xml:id))
+        )
+      )),
       $slot1-id := lrh:get-content-id($model?textid, 'slot1', $tr),
       $slot2-id := lrh:get-content-id($model?textid, 'slot2', $tr),
       $atypes :=
@@ -749,7 +761,7 @@ declare function tlslib:display-chunk($targetseg as node(), $model as map(*), $p
         return
         <div class="col-sm-4" id="top-slot{$i}"><!-- tr -->
         {if ($show-transl) then
-          ltr:render-translation-submenu($model?textid, 'slot'||$i, if ($i = 1) then $slot1-id else $slot2-id, $tr)
+          ltr:render-translation-submenu($model?textid, 'slot'||$i, if ($i = 1) then $slot1-id else $slot2-id, $menu)
         else ()}
         </div>
         }

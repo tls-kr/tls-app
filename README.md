@@ -91,6 +91,17 @@ Changing the Java executable alone does not upgrade eXist-db.
    means routing back to that old instance. Changes written after cutover would
    need a separate export before rolling back.
 
+## Translation PDF export
+
+The export uses the XSL-FO module and Apache FOP shipped with the TLS
+eXist-db installation. For each deployment, make DejaVu Serif and the
+standalone Hanazono Mincho A and B TrueType fonts readable by the eXist
+service at the locations in `repo-config.xml` under `export-pdf`, or set
+the three attributes to the corresponding local `file:` URIs. Test a
+bilingual download with supplementary Han characters after deployment.
+FOP's [PDF Unicode mapping issue](https://issues.apache.org/jira/browse/FOP-3346)
+can affect text copied from runs of supplementary characters.
+
 ## Memo
 A xquery script 'stat.xql' in modules can be used to create a report of the content of the database. It can be executed with a cron job, to automate this action. For this to work, the following has to be added to the exist conf.xml file:
         ```<job type="user"

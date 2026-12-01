@@ -11,6 +11,7 @@ module namespace ah="http://hxwd.org/api-handlers";
 import module namespace config ="http://hxwd.org/config"   at "config.xqm";
 import module namespace tlsapi ="http://hxwd.org/tlsapi"   at "../api/tlsapi.xql";
 import module namespace ltr    ="http://hxwd.org/lib/translation" at "lib/translation.xqm";
+import module namespace lxp    ="http://hxwd.org/lib/export" at "lib/export.xqm";
 import module namespace ai     ="http://hxwd.org/lib/gemini-ai"   at "lib/gemini-ai.xqm";
 import module namespace lsf    ="http://hxwd.org/lib/syn-func"    at "lib/syn-func.xqm";
 import module namespace lpm    ="http://hxwd.org/lib/permissions" at "lib/permissions.xqm";
@@ -334,6 +335,14 @@ declare function ah:get-tr-for-page($request as map(*)) {
         ltr:get-tr-for-page($loc, $prec, $foll, $slot, $content-id)
     else
         ai:make-tr-for-page($loc, $prec, $foll, $slot, $content-id, $aipar)
+};
+
+declare function ah:export-translation($request as map(*)) {
+    let $params := $request?parameters
+    return lxp:export(map:merge(($params, map {
+        "include-source": string($params?include-source) = ("true", "1"),
+        "include-segid": string($params?include-segid) = ("true", "1")
+    }), map { "duplicates": "use-last" }))
 };
 
 declare function ah:get-tr-submenu($request as map(*)) {

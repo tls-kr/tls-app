@@ -434,8 +434,8 @@ function get_canvas_for_page(slot, myid){
 }; 
  
 function get_facs_for_page(slot, pbfacs, pbed, segid){
-//  var location = $('#chunkcol-left').children('div').eq(0).children('div').eq(0).attr('id');
-  var location = $('.zh')[0].attributes['id'].nodeValue;
+  var location = segid || $('#chunkcol-left .zh[id]').first().attr('id');
+  if (!location) { return; }
   var dw = document.documentElement.clientWidth;
   var dh = document.documentElement.clientHeight;
   var new_height = $('#chunkcol-left').outerHeight();
@@ -585,34 +585,63 @@ function store_new_translation(slot, textid, trid){
     
 };
 
-// called from export tranlation dialog
-// slot is slot1 or slot2, 
-function export_new_translation(slot, textid, trid){
-  var lang = $('#select-lang').val()
-  var transl = $('#select-transl').val()
-  var bibl = $('#input-biblio').val()
-  var trtitle = $('#select-trtitle').val()
-  var rel = $('#select-rel').val()
-  var vis = $('input[name=visradio]:checked').val()
-  var copy = $('input[name=copradio]:checked').val()
-  var type = $('input[name=typradio]:checked').val()
-  
-  $.ajax({
-  type : "GET",
-  dataType : "html",
-  url : "api/export_new_translation?lang="+lang+"&textid="+textid+"&transl="+transl+"&trtitle="+trtitle+"&bibl="+bibl+"&vis="+vis+"&copy="+copy+"&type="+type+"&rel="+rel+"&trid="+ trid, 
-  success : function(resp){
-  // todo : reload the selector with latest information
-  $('#new-translation-dialog').modal('hide');
-  $('#new-ai-trans-dialog').modal('hide');
-  reload_selector(slot, trid);
-  toastr.info("New work has been saved.", "HXWD says:")  
-  }
+function open_translation_export(button) {
+  const source = document.querySelectorAll('#chunkcol-left > .row > [lang="zho"][id]');
+  show_dialog('export-trans-dialog', {
+    textid: button.dataset.textid,
+    trid: button.dataset.trid,
+    start: source.length ? source[0].id : '',
+    end: source.length ? source[source.length - 1].id : ''
   });
-    
-};
+}
 
+async function download_translation_pdf(button) {
+  const dialog = button.closest('.modal');
+  const errorMessage = dialog.querySelector('[data-export-error]');
+  const selection = dialog.querySelector('#select-scope').value;
+  const scope = ['all', 'page'].includes(selection) ? selection : 'section';
+  const params = new URLSearchParams({
+    textid: button.dataset.textid,
+    trid: button.dataset.trid,
+    scope: scope,
+    'include-source': dialog.querySelector('#include-source').checked,
+    'include-segid': dialog.querySelector('#include-segid').checked
+  });
+  if (scope === 'page') {
+    params.set('start', button.dataset.start);
+    params.set('end', button.dataset.end);
+  }
+  if (scope === 'section') {
+    params.set('section', selection);
+  }
 
+  button.disabled = true;
+  errorMessage.hidden = true;
+  try {
+    const response = await fetch('api/export_translation?' + params);
+    const contentType = response.headers.get('Content-Type') || '';
+    if (!response.ok || !contentType.startsWith('application/pdf')) {
+      const message = contentType.startsWith('text/plain') ? await response.text() : '';
+      throw new Error(message || 'The server could not download this translation.');
+    }
+    const attachment = response.headers.get('Content-Disposition') || '';
+    const filename = attachment.match(/filename="([^"]+)"/);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename ? filename[1] : 'translation.pdf';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $(dialog).modal('hide');
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
 
 function reload_selector(slot, newid){
   var location = window.location.search;
@@ -3407,7 +3436,8 @@ function show_dialog(dialog_name, options){
      $.ajax({
      type : "GET",
      dataType : "html",  
-     url : "api/dialogs_dispatcher?name="+dialog_name+"&options="+opt,
+     url : "api/dialogs_dispatcher",
+     data : {name: dialog_name, options: opt},
      success : function(resp){
      $('#remoteDialog').html(resp);
      $('#'+dialog_name).modal('show');

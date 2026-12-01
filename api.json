@@ -1350,6 +1350,33 @@
                 "responses": { "200": { "description": "OK", "content": { "application/json": { "schema": { "type": "object" } } } } }
             }
         },
+        "/api/export_translation": {
+            "get": {
+                "summary": "Download the selected translation as a PDF",
+                "operationId": "ah:export-translation",
+                "tags": ["api", "files"],
+                "security": [],
+                "parameters": [
+                    { "name": "textid", "in": "query", "required": true, "schema": { "type": "string" } },
+                    { "name": "trid", "in": "query", "required": true, "schema": { "type": "string" } },
+                    { "name": "scope", "in": "query", "required": true, "schema": { "type": "string", "enum": ["all", "page", "section"] } },
+                    { "name": "start", "in": "query", "schema": { "type": "string" } },
+                    { "name": "end", "in": "query", "schema": { "type": "string" } },
+                    { "name": "section", "in": "query", "schema": { "type": "string" } },
+                    { "name": "include-source", "in": "query", "schema": { "type": "boolean", "default": false } },
+                    { "name": "include-segid", "in": "query", "schema": { "type": "boolean", "default": false } }
+                ],
+                "responses": {
+                    "200": { "description": "PDF attachment", "content": { "application/pdf": { "schema": { "type": "string", "format": "binary" } } } },
+                    "400": { "description": "Invalid scope or identifiers" },
+                    "401": { "description": "Sign-in required" },
+                    "403": { "description": "Translation export is forbidden" },
+                    "404": { "description": "Translation or source unavailable" },
+                    "422": { "description": "No translation in this scope" },
+                    "503": { "description": "PDF renderer unavailable" }
+                }
+            }
+        },
         "/api/get_tr_submenu": {
             "get": {
                 "summary": "Translation submenu HTML",

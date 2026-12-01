@@ -21,6 +21,10 @@ import module namespace ltr="http://hxwd.org/lib/translation" at "translation.xq
 import module namespace lus="http://hxwd.org/lib/user-settings" at "user-settings.xqm";
 import module namespace dbu="http://exist-db.org/xquery/utility/db" at "../db-utility.xqm";
 
+import module namespace toc="http://hxwd.org/lib/toc" at "toc.xqm";
+
+declare namespace fo="http://www.w3.org/1999/XSL/Format";
+declare namespace repo="http://exist-db.org/xquery/repo";
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
 declare namespace tls="http://hxwd.org/ns/1.0";
 
@@ -69,3 +73,231 @@ declare function lxp:process-all-segs($map){
  )
 };
 
+
+(: The dialog and the endpoint use the same source and translation checks. :)
+declare function lxp:selection($textid as xs:string, $trid as xs:string) as map(*) {
+    if (not(lu:can-create-translation-file())) then
+        error(xs:QName("lxp:forbidden"), "Translation downloads require TLS membership.")
+    else if (not(matches($textid, "^[A-Za-z0-9_.:\-]+$")) or
+        not(matches($trid, "^[A-Za-z0-9_.:\-]+$"))) then
+        error(xs:QName("lxp:invalid"), "Invalid text or translation identifier.")
+    else
+        let $source := (lu:get-doc($textid))[1]
+        let $translation := (ltr:get-translation-file($trid))[1]
+        return
+            if (empty($source/tei:text/tei:body) or
+                not(ltr:is-export-translation($translation)) or
+                not($translation/tei:teiHeader/tei:fileDesc/tei:sourceDesc//tei:bibl/@corresp = ("#" || $textid))) then
+                error(xs:QName("lxp:missing"), "The selected translation or its local source is unavailable.")
+            else if (not(ltr:export-allowed($translation))) then
+                error(xs:QName("lxp:forbidden"), "The selected translation is unavailable for download.")
+            else map { "source": $source, "translation": $translation }
+};
+
+declare function lxp:sections($body as element(tei:body)) as element()* {
+    toc:walk-divs($body/tei:div, 1)
+};
+
+declare function lxp:scope($body as element(tei:body), $params as map(*)) as map(*) {
+    let $segments := $body//tei:seg[@xml:id]
+    return switch ($params?scope)
+        case "all" return map { "label": "Whole text", "segments": $segments }
+        case "page" return
+            let $start := $segments[@xml:id = $params?start][1]
+            let $end := $segments[@xml:id = $params?end][1]
+            return
+                if (empty($start) or empty($end) or $end << $start) then
+                    error(xs:QName("lxp:invalid"), "The displayed page has an invalid segment range. Reload the text and try again.")
+                else map {
+                    "label": "Displayed page",
+                    "segments": $segments[not(. << $start or . >> $end)]
+                }
+        case "section" return
+            let $entry := lxp:sections($body)[(@first-seg || ":" || @level) = $params?section][1]
+            let $start := $segments[@xml:id = $entry/@first-seg][1]
+            let $division := $start/ancestor::tei:div[count(ancestor::tei:div) + 1 = $entry/@level]
+            return
+                if (empty($division)) then error(xs:QName("lxp:invalid"), "The selected section is unavailable. Reopen the export dialog.")
+                else map {
+                    "label": string($entry/@title),
+                    "segments": $division//tei:seg[@xml:id]
+                }
+        default return error(xs:QName("lxp:invalid"), "Choose a valid export scope.")
+};
+
+declare function lxp:rows($scope as map(*), $translation as element(tei:TEI), $params as map(*)) as map(*)* {
+    let $index := map:merge(
+        for $segment in $translation/tei:text/tei:body//tei:seg[@corresp]
+        let $ref := string($segment/@corresp)
+        where starts-with($ref, "#")
+        return map:entry(substring($ref, 2), $segment),
+        map { "duplicates": "use-first" }
+    )
+    for $segment in $scope?segments
+    let $id := string($segment/@xml:id)
+    let $translated := normalize-space(string-join(lrh:tr-seg($index($id), map {}) ! string(.)))
+    where $params?include-source or $translated != ""
+    return map {
+        "id": $id,
+        "source": if ($params?include-source) then
+            normalize-space(string-join(lrh:proc-seg($segment, map { "punc": true() }) ! string(.)))
+            else "",
+        "translation": $translated
+    }
+};
+
+(: Select the Han fonts explicitly. FOP 2.8 can map supplementary glyphs
+ : incorrectly if they fall through the same font as the BMP Han glyphs. :)
+declare function lxp:pdf-text($value as xs:string) as item()* {
+    for $part in analyze-string($value, "(\p{Co}+)|([𠀀-𿿽]+)|([⺀-鿿豈-﫿]+)")/*
+    return
+        if ($part/fn:group[@nr = "1"]) then
+            for $codepoint in string-to-codepoints($part)
+            return "[private-use character " || $codepoint || "]"
+        else if ($part/fn:group[@nr = "2"]) then
+            <fo:inline font-family="TLS Han B">{string($part)}</fo:inline>
+        else if ($part/fn:group[@nr = "3"]) then
+            <fo:inline font-family="TLS Han A">{string($part)}</fo:inline>
+        else text {string($part)}
+};
+
+declare function lxp:pdf-body($rows as map(*)*, $params as map(*)) as element()* {
+    if ($params?include-source) then
+        <fo:table table-layout="fixed" width="100%">
+            <fo:table-column column-width="proportional-column-width(2)"/>
+            <fo:table-column column-width="proportional-column-width(3)"/>
+            <fo:table-header>
+                <fo:table-row>
+                    <fo:table-cell padding="4pt"><fo:block>Chinese</fo:block></fo:table-cell>
+                    <fo:table-cell padding="4pt"><fo:block>Translation</fo:block></fo:table-cell>
+                </fo:table-row>
+            </fo:table-header>
+            <fo:table-body>{
+                for $row in $rows
+                return <fo:table-row>
+                    <fo:table-cell padding="4pt" border-top="0.5pt solid #ccc">
+                        {if ($params?include-segid) then
+                            <fo:block font-size="8pt" keep-with-next.within-page="always">{$row?id}</fo:block>
+                         else ()}
+                        <fo:block>{lxp:pdf-text($row?source)}</fo:block>
+                    </fo:table-cell>
+                    <fo:table-cell padding="4pt" border-top="0.5pt solid #ccc">
+                        <fo:block>{lxp:pdf-text($row?translation)}</fo:block>
+                    </fo:table-cell>
+                </fo:table-row>
+            }</fo:table-body>
+        </fo:table>
+    else
+        for $row in $rows
+        return (
+            if ($params?include-segid) then
+                <fo:block font-size="8pt" keep-with-next.within-page="always">{$row?id}</fo:block>
+            else (),
+            <fo:block space-after="5pt">{lxp:pdf-text($row?translation)}</fo:block>
+        )
+};
+
+declare function lxp:pdf-document($selection as map(*), $scope as map(*), $rows as map(*)+, $params as map(*)) as element(fo:root) {
+    let $title := (lmd:get-metadata($selection?source, "title"), $params?textid)[1]
+    let $translation-title := lmd:get-metadata($selection?translation, "title")
+    let $credit := string-join(lmd:get-metadata($selection?translation, "resp") ! normalize-space(.), ", ")
+    let $url := "https://hxwd.org/textview.html?location=" || encode-for-uri($scope?segments[1]/@xml:id)
+    let $batch-size := 3000
+    return
+        <fo:root font-family="TLS Latin, TLS Han A, TLS Han B">
+            <fo:layout-master-set>
+                <fo:simple-page-master master-name="export" page-width="210mm" page-height="297mm" margin="18mm">
+                    <fo:region-body margin-bottom="10mm"/>
+                    <fo:region-after extent="7mm"/>
+                </fo:simple-page-master>
+            </fo:layout-master-set>
+            {for $start in 1 to count($rows)
+             where ($start - 1) mod $batch-size = 0
+             return
+                <fo:page-sequence master-reference="export" force-page-count="no-force">
+                    <fo:static-content flow-name="xsl-region-after">
+                        <fo:block text-align="end" font-size="9pt"><fo:page-number/></fo:block>
+                    </fo:static-content>
+                    <fo:flow flow-name="xsl-region-body" font-size="10pt" line-height="1.4">
+                        {if ($start = 1) then (
+                            <fo:block font-size="18pt" space-after="8pt">{lxp:pdf-text($title)}</fo:block>,
+                            if ($translation-title) then <fo:block>{lxp:pdf-text($translation-title)}</fo:block> else (),
+                            if ($credit) then <fo:block>{lxp:pdf-text("Translation by " || $credit)}</fo:block> else (),
+                            <fo:block>{lxp:pdf-text($scope?label)}</fo:block>,
+                            <fo:block space-after="10pt">
+                                <fo:basic-link color="#174b85" external-destination="url('{$url}')">Source at TLS</fo:basic-link>
+                            </fo:block>
+                        ) else ()}
+                        {lxp:pdf-body(subsequence($rows, $start, $batch-size), $params)}
+                    </fo:flow>
+                </fo:page-sequence>
+            }
+        </fo:root>
+};
+
+declare function lxp:pdf($document as element(fo:root), $fonts as element()?) as xs:base64Binary {
+    let $render := function-lookup(QName("http://exist-db.org/xquery/xslfo", "render"), 4)
+    return
+        if (empty($render) or
+            not(every $font in ($fonts/@latin, $fonts/@han-a, $fonts/@han-b)
+                satisfies starts-with($font, "file:/")) or
+            count(($fonts/@latin, $fonts/@han-a, $fonts/@han-b)) != 3) then
+            error(xs:QName("lxp:renderer"), "PDF export is unavailable. The server PDF renderer or its fonts are unconfigured.")
+        else
+            let $fop :=
+                <fop version="1.0">
+                    <strict-configuration>true</strict-configuration>
+                    <use-cache>false</use-cache>
+                    <renderers><renderer mime="application/pdf"><fonts>{
+                        for $name in ("latin", "han-a", "han-b")
+                        let $family := map { "latin": "TLS Latin", "han-a": "TLS Han A", "han-b": "TLS Han B" }($name)
+                        return <font embed-url="{$fonts/@*[local-name() = $name]}">
+                            <font-triplet name="{$family}" style="normal" weight="normal"/>
+                        </font>
+                    }</fonts></renderer></renderers>
+                </fop>
+            return try {
+                $render($document, "application/pdf", (), $fop)
+            } catch * {
+                util:log("error", "Translation PDF generation failed: " || $err:description),
+                error(xs:QName("lxp:renderer"), "The server could not generate the PDF. Try again or select a smaller section.")
+            }
+};
+
+declare function lxp:export($params as map(*)) as empty-sequence() {
+    response:set-header("Cache-Control", "private, no-store"),
+    try {
+        if (sm:id()//sm:real/sm:username = "guest") then
+            error(xs:QName("lxp:unauthenticated"), "Sign in to download a translation.")
+        else if (not(lu:can-create-translation-file())) then
+            error(xs:QName("lxp:forbidden"), "Translation downloads require TLS membership.")
+        else
+            let $selection := lxp:selection(string($params?textid), string($params?trid))
+            let $scope := lxp:scope($selection?source/tei:text/tei:body, $params)
+            let $rows := lxp:rows($scope, $selection?translation, $params)
+            return
+                if (empty($rows)) then
+                    error(xs:QName("lxp:empty"), "There is no translation in this scope. Choose another scope or include Chinese text.")
+                else
+                    let $pdf := lxp:pdf(lxp:pdf-document($selection, $scope, $rows, $params), $config:get-config//repo:export-pdf)
+                    let $filename := replace(string-join(($params?textid, $params?trid, $params?scope), "-"), "[^A-Za-z0-9_.\-]", "_") || ".pdf"
+                    return (
+                        response:set-header("Content-Disposition", 'attachment; filename="' || $filename || '"'),
+                        response:stream-binary($pdf, "application/pdf", ())
+                    )
+    } catch lxp:invalid { lxp:response-error(400, $err:description) }
+      catch lxp:unauthenticated { lxp:response-error(401, $err:description) }
+      catch lxp:forbidden { lxp:response-error(403, $err:description) }
+      catch lxp:missing { lxp:response-error(404, $err:description) }
+      catch lxp:empty { lxp:response-error(422, $err:description) }
+      catch lxp:renderer { lxp:response-error(503, $err:description) }
+      catch * {
+          util:log("error", "Translation export failed: " || $err:description),
+          lxp:response-error(500, "The translation could not be exported.")
+      }
+};
+
+declare function lxp:response-error($status as xs:integer, $message as xs:string) as empty-sequence() {
+    response:set-status-code($status),
+    response:stream-binary(util:string-to-binary($message), "text/plain; charset=UTF-8", ())
+};

@@ -24,6 +24,9 @@ import module namespace ltc="http://hxwd.org/lib/toc" at "lib/toc.xqm";
 
 import module namespace remote="http://hxwd.org/remote" at "lib/remote.xqm";
 
+import module namespace lxp="http://hxwd.org/lib/export" at "lib/export.xqm";
+import module namespace lmd="http://hxwd.org/lib/metadata" at "lib/metadata.xqm";
+
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
 declare namespace tls= "http://hxwd.org/ns/1.0";
 declare namespace tx = "http://exist-db.org/tls";
@@ -203,69 +206,47 @@ return
 
 the dialog receives the slot and the textid as options :)
 declare function local:export-trans-dialog($name, $options){
-let $textid := $options?textid 
-, $title := lu:get-title($textid)
-, $toc := ltc:get($textid)//toc:entry
-let $body := <div><p>You can request an export of this translation, optionally with the source text. Please select the scope </p>
- <p></p>{ 
-     let $divs := map:merge( (map:entry('all', 'The whole text'), 
-                             map:entry('page', 'This page only'),
-                             for $v in $toc
-                             return map:entry($v/@first-seg, $v/@title/string()) )
-                             )
-     , $prompts := ()
-     return 
-     if (count(map:keys($divs)) = 0) then
-          <div class="row border-bottom">
-          <p>Currently there are no further AI vendors available.</p>
-          </div>
-     else     
-     <div class="row border-bottom">
-     {lrh:form-control-select(
-   map{
-    'id' : 'select-scope'
-    , 'col' : 'col-md-3'
-    , 'option-map' : $divs
-    , 'label' : 'Section'
-    , 'selected' : 'all'
-    })}
-    {lrh:form-control-checkbox(
-    map{
-    'id' : 'include-source'
-    , 'col' : 'col-md-4'
-    , 'label' : 'Include Chinese text'
-    , 'value' : 'source'
+    let $textid := string($options?textid)
+    let $trid := string($options?trid)
+    return try {
+        let $selection := lxp:selection($textid, $trid)
+        return dialogs:modal-frame($name, map {
+            "title": "Export translation",
+            "subtitle": (lmd:get-metadata($selection?source, "title"), $textid)[1],
+            "dsize": "modal-lg",
+            "body": (
+                <div class="row">
+                    <div class="col-md-5 form-group">
+                        <label for="select-scope">Section</label>
+                        <select id="select-scope" class="form-control">
+                            <option value="all">The whole text</option>
+                            <option value="page">This page only</option>
+                            {for $entry in lxp:sections($selection?source/tei:text/tei:body)
+                             return <option value="{$entry/@first-seg}:{$entry/@level}">{
+                                 string-join(for $i in 2 to xs:integer($entry/@level) return "　") || $entry/@title
+                             }</option>}
+                        </select>
+                    </div>
+                    {lrh:form-control-checkbox(map {
+                        "id": "include-source", "label": "Include Chinese text", "col": "col-md-3"
+                    })}
+                    {lrh:form-control-checkbox(map {
+                        "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
+                    })}
+                </div>,
+                <p class="text-danger mb-0" data-export-error="" role="alert" hidden="hidden"/>
+            ),
+            "buttons": <button type="button" class="btn btn-primary" data-textid="{$textid}" data-trid="{$trid}"
+                data-start="{$options?start}" data-end="{$options?end}"
+                onclick="download_translation_pdf(this)">Download PDF</button>
+        })
+    } catch lxp:invalid | lxp:missing | lxp:forbidden {
+        dialogs:modal-frame($name, map {
+            "title": "Export translation",
+            "body": <p role="alert">{$err:description}</p>
+        })
     }
-    )}
-    {lrh:form-control-checkbox(
-    map{
-    'id' : 'include-segid'
-    , 'col' : 'col-md-4'
-    , 'label' : 'Include Segment identifiers'
-    , 'value' : 'segid'
-    }
-    )}
-       </div>
-   }
-   </div>
-
-, $title := "Request a translation of "||$title
-, $notyet := ( <button type="button" class="btn btn-primary" onclick="alert('Not yet ready')">Request</button> )
-, $buttons := ( <button type="button" class="btn btn-primary" onclick="export_new_translation('{$options?slot}','{$textid}', 'ai')">Request</button> )
-return                 
-      dialogs:modal-frame($name, 
-      map{
-        "dsize" : "modal-lg", 
-        "body": $body, 
-        "buttons" : $notyet, 
-        "options" : $options,
-        "title": $title 
-      })           
 };
-
-
-
-
 
 (:~ 
 Displays the dialog with information about the translation
