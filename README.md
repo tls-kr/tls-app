@@ -100,7 +100,12 @@ service at the locations in `repo-config.xml` under `export-pdf`, or set
 the three attributes to the corresponding local `file:` URIs. Test a
 bilingual download with supplementary Han characters after deployment.
 FOP's [PDF Unicode mapping issue](https://issues.apache.org/jira/browse/FOP-3346)
-can affect text copied from runs of supplementary characters.
+can affect text copied from runs of supplementary characters. The PDF
+outline follows the source sections represented in the export. Commentary
+segments use the same pale green background as the text view. The running
+header identifies the original text and credits the translation. Exports
+are limited to 50,000 source segments per request. Set `max-segments` on `export-pdf` in
+`repo-config.xml` to change the limit.
 
 ## Memo
 A xquery script 'stat.xql' in modules can be used to create a report of the content of the database. It can be executed with a cron job, to automate this action. For this to work, the following has to be added to the exist conf.xml file:

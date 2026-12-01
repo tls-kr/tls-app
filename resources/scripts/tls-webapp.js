@@ -598,6 +598,8 @@ function open_translation_export(button) {
 async function download_translation_pdf(button) {
   const dialog = button.closest('.modal');
   const errorMessage = dialog.querySelector('[data-export-error]');
+  const progress = dialog.querySelector('[data-export-progress]');
+  const status = dialog.querySelector('[data-export-status]');
   const selection = dialog.querySelector('#select-scope').value;
   const scope = ['all', 'page'].includes(selection) ? selection : 'section';
   const params = new URLSearchParams({
@@ -617,6 +619,8 @@ async function download_translation_pdf(button) {
 
   button.disabled = true;
   errorMessage.hidden = true;
+  progress.hidden = false;
+  status.textContent = 'Generating PDF…';
   try {
     const response = await fetch('api/export_translation?' + params);
     const contentType = response.headers.get('Content-Type') || '';
@@ -624,6 +628,7 @@ async function download_translation_pdf(button) {
       const message = contentType.startsWith('text/plain') ? await response.text() : '';
       throw new Error(message || 'The server could not download this translation.');
     }
+    status.textContent = 'Receiving PDF…';
     const attachment = response.headers.get('Content-Disposition') || '';
     const filename = attachment.match(/filename="([^"]+)"/);
     const url = URL.createObjectURL(await response.blob());
@@ -639,6 +644,8 @@ async function download_translation_pdf(button) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;
   } finally {
+    progress.hidden = true;
+    status.textContent = '';
     button.disabled = false;
   }
 }

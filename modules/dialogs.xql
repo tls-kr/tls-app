@@ -210,6 +210,9 @@ declare function local:export-trans-dialog($name, $options){
     let $trid := string($options?trid)
     return try {
         let $selection := lxp:selection($textid, $trid)
+        let $body := $selection?source/tei:text/tei:body
+        let $limit := lxp:segment-limit()
+        let $whole-too-large := exists(($body//tei:seg[@xml:id])[$limit + 1])
         return dialogs:modal-frame($name, map {
             "title": "Export translation",
             "subtitle": (lmd:get-metadata($selection?source, "title"), $textid)[1],
@@ -219,9 +222,15 @@ declare function local:export-trans-dialog($name, $options){
                     <div class="col-md-5 form-group">
                         <label for="select-scope">Section</label>
                         <select id="select-scope" class="form-control">
-                            <option value="all">The whole text</option>
-                            <option value="page">This page only</option>
-                            {for $entry in lxp:sections($selection?source/tei:text/tei:body)
+                            <option value="all">{
+                                if ($whole-too-large) then attribute disabled {"disabled"} else (),
+                                if ($whole-too-large) then "The whole text (too large)" else "The whole text"
+                            }</option>
+                            <option value="page">{
+                                if ($whole-too-large) then attribute selected {"selected"} else (),
+                                "This page only"
+                            }</option>
+                            {for $entry in lxp:sections($body)
                              return <option value="{$entry/@first-seg}:{$entry/@level}">{
                                  string-join(for $i in 2 to xs:integer($entry/@level) return "　") || $entry/@title
                              }</option>}
@@ -233,6 +242,13 @@ declare function local:export-trans-dialog($name, $options){
                     {lrh:form-control-checkbox(map {
                         "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
                     })}
+                </div>,
+                (if ($whole-too-large) then
+                    <p class="text-muted">The whole text exceeds the PDF limit of {$limit} source segments. Choose a section or export the displayed page.</p>
+                 else ()),
+                <div data-export-progress="" hidden="hidden">
+                    <progress class="w-100" aria-label="PDF export progress"/>
+                    <p class="mb-0" data-export-status="" role="status"/>
                 </div>,
                 <p class="text-danger mb-0" data-export-error="" role="alert" hidden="hidden"/>
             ),

@@ -98,6 +98,18 @@ declare function lxp:sections($body as element(tei:body)) as element()* {
     toc:walk-divs($body/tei:div, 1)
 };
 
+declare function lxp:segment-limit() as xs:positiveInteger {
+    let $limit := ($config:get-config//repo:export-pdf/@max-segments)[1]
+    return xs:positiveInteger(if ($limit castable as xs:positiveInteger) then $limit else 50000)
+};
+
+declare function lxp:check-size($scope as map(*), $limit as xs:positiveInteger) as empty-sequence() {
+    if (count(subsequence($scope?segments, 1, $limit + 1)) > $limit) then
+        error(xs:QName("lxp:too-large"), "PDF exports are limited to " || $limit ||
+            " source segments. Choose a smaller section or export the displayed page.")
+    else ()
+};
+
 declare function lxp:scope($body as element(tei:body), $params as map(*)) as map(*) {
     let $segments := $body//tei:seg[@xml:id]
     return switch ($params?scope)
@@ -125,6 +137,9 @@ declare function lxp:scope($body as element(tei:body), $params as map(*)) as map
         default return error(xs:QName("lxp:invalid"), "Choose a valid export scope.")
 };
 
+(: Match the commentary background used by the text view. :)
+declare variable $lxp:commentary-background := "#f3faf0";
+
 declare function lxp:rows($scope as map(*), $translation as element(tei:TEI), $params as map(*)) as map(*)* {
     let $index := map:merge(
         for $segment in $translation/tei:text/tei:body//tei:seg[@corresp]
@@ -135,10 +150,15 @@ declare function lxp:rows($scope as map(*), $translation as element(tei:TEI), $p
     )
     for $segment in $scope?segments
     let $id := string($segment/@xml:id)
-    let $translated := normalize-space(string-join(lrh:tr-seg($index($id), map {}) ! string(.)))
+    let $translation-segment := $index($id)
+    let $translated := normalize-space(string-join(lrh:tr-seg($translation-segment, map {}) ! string(.)))
     where $params?include-source or $translated != ""
     return map {
         "id": $id,
+        "segment": $segment,
+        "heading": exists(($segment, $translation-segment)/ancestor::tei:head),
+        "commentary": ($segment/@type, $translation-segment/@type,
+                        ($segment, $translation-segment)/ancestor::tei:div/@type) = ("comm", "commentary"),
         "source": if ($params?include-source) then
             normalize-space(string-join(lrh:proc-seg($segment, map { "punc": true() }) ! string(.)))
             else "",
@@ -161,69 +181,150 @@ declare function lxp:pdf-text($value as xs:string) as item()* {
         else text {string($part)}
 };
 
+(: The destination is the first row actually printed within each division.
+ : Translation-only exports may omit the division's opening segments. :)
+declare function lxp:bookmarks($divisions as element(tei:div)*, $segments as element(tei:seg)*) as element(fo:bookmark)* {
+    if (empty($segments)) then ()
+    else
+        for $division in $divisions
+        let $last := ($division//tei:seg[@xml:id])[last()]
+        where exists($last) and not($segments[last()] << $division or $segments[1] >> $last)
+        let $within := $segments[. >> $division and not(. >> $last)]
+        where exists($within)
+        let $title := normalize-space(string($division/tei:head[1]))
+        let $children := lxp:bookmarks($division/tei:div, $within)
+        return
+            if ($title = "") then $children
+            else <fo:bookmark internal-destination="seg-{$within[1]/@xml:id}" starting-state="hide">
+                <fo:bookmark-title>{$title}</fo:bookmark-title>
+                {$children}
+            </fo:bookmark>
+};
+
+declare function lxp:row-label($row as map(*), $params as map(*)) as element(fo:block)? {
+    if ($params?include-segid) then
+        <fo:block font-size="8pt" color="#46564a" keep-with-next.within-page="always">{$row?id}</fo:block>
+    else ()
+};
+
+declare function lxp:parallel-columns() as element(fo:table-column)+ {
+    (
+        <fo:table-column column-width="proportional-column-width(2)"/>,
+        <fo:table-column column-width="proportional-column-width(3)"/>
+    )
+};
+
+declare function lxp:row-text($text as xs:string, $row as map(*)) as element(fo:block) {
+    <fo:block>{
+        if ($row?heading) then (
+            attribute font-size {"13pt"},
+            attribute font-weight {"bold"}
+        ) else (),
+        lxp:pdf-text($text)
+    }</fo:block>
+};
+
+declare function lxp:cell-style($row as map(*)) as attribute()* {
+    (
+        if ($row?commentary) then attribute background-color {$lxp:commentary-background} else (),
+        if ($row?heading) then attribute padding-top {"9pt"} else ()
+    )
+};
+
 declare function lxp:pdf-body($rows as map(*)*, $params as map(*)) as element()* {
     if ($params?include-source) then
         <fo:table table-layout="fixed" width="100%">
-            <fo:table-column column-width="proportional-column-width(2)"/>
-            <fo:table-column column-width="proportional-column-width(3)"/>
-            <fo:table-header>
-                <fo:table-row>
-                    <fo:table-cell padding="4pt"><fo:block>Chinese</fo:block></fo:table-cell>
-                    <fo:table-cell padding="4pt"><fo:block>Translation</fo:block></fo:table-cell>
-                </fo:table-row>
-            </fo:table-header>
+            {lxp:parallel-columns()}
             <fo:table-body>{
                 for $row in $rows
                 return <fo:table-row>
                     <fo:table-cell padding="4pt" border-top="0.5pt solid #ccc">
-                        {if ($params?include-segid) then
-                            <fo:block font-size="8pt" keep-with-next.within-page="always">{$row?id}</fo:block>
-                         else ()}
-                        <fo:block>{lxp:pdf-text($row?source)}</fo:block>
+                        {lxp:cell-style($row)}
+                        <fo:block id="seg-{$row?id}">
+                            {lxp:row-label($row, $params)}
+                            {lxp:row-text($row?source, $row)}
+                        </fo:block>
                     </fo:table-cell>
                     <fo:table-cell padding="4pt" border-top="0.5pt solid #ccc">
-                        <fo:block>{lxp:pdf-text($row?translation)}</fo:block>
+                        {lxp:cell-style($row)}
+                        {lxp:row-text($row?translation, $row)}
                     </fo:table-cell>
                 </fo:table-row>
             }</fo:table-body>
         </fo:table>
     else
         for $row in $rows
-        return (
-            if ($params?include-segid) then
-                <fo:block font-size="8pt" keep-with-next.within-page="always">{$row?id}</fo:block>
-            else (),
-            <fo:block space-after="5pt">{lxp:pdf-text($row?translation)}</fo:block>
-        )
+        return <fo:block id="seg-{$row?id}" space-after="5pt">{
+            if ($row?commentary) then attribute background-color {$lxp:commentary-background} else (),
+            if ($row?heading) then attribute space-before {"6pt"} else (),
+            lxp:row-label($row, $params),
+            lxp:row-text($row?translation, $row)
+        }</fo:block>
+};
+
+declare function lxp:translation-date($translation as element(tei:TEI)?) as xs:string? {
+    let $catalog-date := string(try { lmd:get-metadata($translation, "date")[1] } catch * { () })
+    return
+        if (not($catalog-date = ("", "9999"))) then $catalog-date
+        else
+            let $creation := lmd:get-metadata($translation, "date-node")[1]
+            let $recorded := normalize-space(string(($creation/@when, $creation)[1]))
+            return analyze-string($recorded, "^\d{4}(-\d{2}-\d{2})?")/fn:match/string()
+};
+
+declare function lxp:running-header($credit as xs:string, $date as xs:string?, $bilingual as xs:boolean) as element(fo:static-content) {
+    let $label := string-join(($credit[. != ""], $date), " · ")
+    let $translation := lxp:pdf-text(($label[. != ""], "Translation")[1])
+    return
+        <fo:static-content flow-name="xsl-region-before">
+            <fo:block font-size="9pt" color="#46564a" border-bottom="0.5pt solid #ccc">
+                {if ($bilingual) then
+                    <fo:table table-layout="fixed" width="100%">
+                        {lxp:parallel-columns()}
+                        <fo:table-body>
+                            <fo:table-row>
+                                <fo:table-cell padding="4pt"><fo:block>{lxp:pdf-text("原文")}</fo:block></fo:table-cell>
+                                <fo:table-cell padding="4pt"><fo:block>{$translation}</fo:block></fo:table-cell>
+                            </fo:table-row>
+                        </fo:table-body>
+                    </fo:table>
+                else <fo:block padding-bottom="4pt">{$translation}</fo:block>}
+            </fo:block>
+        </fo:static-content>
 };
 
 declare function lxp:pdf-document($selection as map(*), $scope as map(*), $rows as map(*)+, $params as map(*)) as element(fo:root) {
     let $title := (lmd:get-metadata($selection?source, "title"), $params?textid)[1]
     let $translation-title := lmd:get-metadata($selection?translation, "title")
     let $credit := string-join(lmd:get-metadata($selection?translation, "resp") ! normalize-space(.), ", ")
+    let $header := lxp:running-header($credit, lxp:translation-date($selection?translation), boolean($params?include-source))
     let $url := "https://hxwd.org/textview.html?location=" || encode-for-uri($scope?segments[1]/@xml:id)
+    let $bookmarks := lxp:bookmarks($selection?source/tei:text/tei:body/tei:div, $rows?segment)
     let $batch-size := 3000
     return
         <fo:root font-family="TLS Latin, TLS Han A, TLS Han B">
             <fo:layout-master-set>
                 <fo:simple-page-master master-name="export" page-width="210mm" page-height="297mm" margin="18mm">
-                    <fo:region-body margin-bottom="10mm"/>
+                    <fo:region-body margin-top="14mm" margin-bottom="10mm"/>
+                    <fo:region-before extent="12mm"/>
                     <fo:region-after extent="7mm"/>
                 </fo:simple-page-master>
             </fo:layout-master-set>
+            {if (exists($bookmarks)) then <fo:bookmark-tree>{$bookmarks}</fo:bookmark-tree> else ()}
             {for $start in 1 to count($rows)
              where ($start - 1) mod $batch-size = 0
              return
                 <fo:page-sequence master-reference="export" force-page-count="no-force">
+                    {$header}
                     <fo:static-content flow-name="xsl-region-after">
                         <fo:block text-align="end" font-size="9pt"><fo:page-number/></fo:block>
                     </fo:static-content>
                     <fo:flow flow-name="xsl-region-body" font-size="10pt" line-height="1.4">
                         {if ($start = 1) then (
-                            <fo:block font-size="18pt" space-after="8pt">{lxp:pdf-text($title)}</fo:block>,
+                            <fo:block font-size="18pt" font-weight="bold" space-after="8pt">{lxp:pdf-text($title)}</fo:block>,
                             if ($translation-title) then <fo:block>{lxp:pdf-text($translation-title)}</fo:block> else (),
                             if ($credit) then <fo:block>{lxp:pdf-text("Translation by " || $credit)}</fo:block> else (),
-                            <fo:block>{lxp:pdf-text($scope?label)}</fo:block>,
+                            <fo:block font-size="14pt" font-weight="bold" space-before="8pt">{lxp:pdf-text($scope?label)}</fo:block>,
                             <fo:block space-after="10pt">
                                 <fo:basic-link color="#174b85" external-destination="url('{$url}')">Source at TLS</fo:basic-link>
                             </fo:block>
@@ -251,8 +352,9 @@ declare function lxp:pdf($document as element(fo:root), $fonts as element()?) as
                     <renderers><renderer mime="application/pdf"><fonts>{
                         for $name in ("latin", "han-a", "han-b")
                         let $family := map { "latin": "TLS Latin", "han-a": "TLS Han A", "han-b": "TLS Han B" }($name)
-                        return <font embed-url="{$fonts/@*[local-name() = $name]}">
+                        return <font embed-url="{$fonts/@*[local-name() = $name]}" simulate-style="true">
                             <font-triplet name="{$family}" style="normal" weight="normal"/>
+                            <font-triplet name="{$family}" style="normal" weight="bold"/>
                         </font>
                     }</fonts></renderer></renderers>
                 </fop>
@@ -274,9 +376,10 @@ declare function lxp:export($params as map(*)) as empty-sequence() {
         else
             let $selection := lxp:selection(string($params?textid), string($params?trid))
             let $scope := lxp:scope($selection?source/tei:text/tei:body, $params)
-            let $rows := lxp:rows($scope, $selection?translation, $params)
-            return
-                if (empty($rows)) then
+            return (
+                lxp:check-size($scope, lxp:segment-limit()),
+                let $rows := lxp:rows($scope, $selection?translation, $params)
+                return if (empty($rows)) then
                     error(xs:QName("lxp:empty"), "There is no translation in this scope. Choose another scope or include Chinese text.")
                 else
                     let $pdf := lxp:pdf(lxp:pdf-document($selection, $scope, $rows, $params), $config:get-config//repo:export-pdf)
@@ -285,11 +388,12 @@ declare function lxp:export($params as map(*)) as empty-sequence() {
                         response:set-header("Content-Disposition", 'attachment; filename="' || $filename || '"'),
                         response:stream-binary($pdf, "application/pdf", ())
                     )
+            )
     } catch lxp:invalid { lxp:response-error(400, $err:description) }
       catch lxp:unauthenticated { lxp:response-error(401, $err:description) }
       catch lxp:forbidden { lxp:response-error(403, $err:description) }
       catch lxp:missing { lxp:response-error(404, $err:description) }
-      catch lxp:empty { lxp:response-error(422, $err:description) }
+      catch lxp:empty | lxp:too-large { lxp:response-error(422, $err:description) }
       catch lxp:renderer { lxp:response-error(503, $err:description) }
       catch * {
           util:log("error", "Translation export failed: " || $err:description),

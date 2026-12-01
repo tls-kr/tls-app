@@ -1372,7 +1372,7 @@
                     "401": { "description": "Sign-in required" },
                     "403": { "description": "Translation export is forbidden" },
                     "404": { "description": "Translation or source unavailable" },
-                    "422": { "description": "No translation in this scope" },
+                    "422": { "description": "No translation in this scope or the scope exceeds the PDF size limit" },
                     "503": { "description": "PDF renderer unavailable" }
                 }
             }

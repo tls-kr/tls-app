@@ -55,6 +55,72 @@ declare
 };
 
 declare
+    %test:assertEquals("Parent", "Child", "seg-KR_2", "true", "#f3faf0")
+    function tests:export-outline-skips-untranslated-rows() as xs:string* {
+        let $source := <tei:TEI><tei:text><tei:body>
+            <tei:div><tei:head>Parent</tei:head><tei:seg xml:id="KR_1">甲</tei:seg>
+                <tei:div><tei:head>Child</tei:head><tei:seg xml:id="KR_2" type="comm">乙</tei:seg></tei:div>
+            </tei:div>
+        </tei:body></tei:text></tei:TEI>
+        let $translation := <tei:TEI><tei:text><tei:body>
+            <tei:seg corresp="#KR_2">Second</tei:seg>
+        </tei:body></tei:text></tei:TEI>
+        let $scope := lxp:scope($source/tei:text/tei:body, map { "scope": "all" })
+        let $params := map { "textid": "KR", "include-source": false(), "include-segid": false() }
+        let $rows := lxp:rows($scope, $translation, $params)
+        let $document := lxp:pdf-document(map { "source": $source, "translation": $translation }, $scope, $rows, $params)
+        let $parent := $document/*:bookmark-tree/*:bookmark
+        let $child := $parent/*:bookmark
+        return (
+            string($parent/*:bookmark-title),
+            string($child/*:bookmark-title),
+            string($child/@internal-destination),
+            string(exists($document//*:block[@id = $child/@internal-destination])),
+            string($document//*:block[@id = $child/@internal-destination]/@background-color)
+        )
+};
+
+declare
+    %test:assertTrue
+    function tests:export-styles-headings-and-running-header() as xs:boolean {
+        let $source := <tei:TEI><tei:text><tei:body><tei:div>
+            <tei:head><tei:seg xml:id="KR_1">第一篇</tei:seg></tei:head>
+            <tei:seg xml:id="KR_2" type="comm">注</tei:seg>
+        </tei:div></tei:body></tei:text></tei:TEI>
+        let $translation := <tei:TEI>
+            <tei:teiHeader><tei:fileDesc>
+                <tei:titleStmt><tei:editor role="translator">A. Translator</tei:editor></tei:titleStmt>
+                <tei:sourceDesc><tei:bibl>Edition of 1928</tei:bibl></tei:sourceDesc>
+            </tei:fileDesc></tei:teiHeader>
+            <tei:text><tei:body><tei:seg corresp="#KR_1">Chapter One</tei:seg></tei:body></tei:text>
+        </tei:TEI>
+        let $scope := lxp:scope($source/tei:text/tei:body, map { "scope": "all" })
+        let $params := map { "textid": "KR", "include-source": true() }
+        let $selection := map { "source": $source, "translation": $translation }
+        let $document := lxp:pdf-document($selection, $scope, lxp:rows($scope, $translation, $params), $params)
+        let $header := $document//*:static-content[@flow-name = "xsl-region-before"]
+        let $heading := $document//*:table-cell[*:block/@id = "seg-KR_1"]
+        let $commentary := $document//*:table-row[*:table-cell/*:block/@id = "seg-KR_2"]
+        return
+            contains(string($header), "原文") and contains(string($header), "A. Translator · 1928") and
+            $heading/@padding-top = "9pt" and $heading//*:block[@font-size = "13pt"]/@font-weight = "bold" and
+            count($commentary/*:table-cell[@background-color = "#f3faf0"]) = 2 and
+            not(contains(string($commentary), "Commentary"))
+};
+
+declare
+    %test:assertTrue
+    function tests:export-configures-positive-size-limit() as xs:boolean {
+        lxp:segment-limit() gt 0
+};
+
+declare
+    %test:assertError("lxp:too-large")
+    function tests:export-rejects-oversized-scope() as empty-sequence() {
+        lxp:check-size(map { "segments": (<tei:seg/>, <tei:seg/>) }, xs:positiveInteger(1))
+};
+
+declare
     %test:arg('n', 'div')
     %test:assertEquals('<img class="app-logo img-fluid" src="resources/images/hxwd.png" title="TLS"/>')
     function tests:templating-logo($n as xs:string) as node(){
