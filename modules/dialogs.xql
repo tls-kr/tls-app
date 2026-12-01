@@ -73,7 +73,7 @@ declare function dialogs:modal-frame($name, $map){
             {$map?body}
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">{($map?close-label, "Cancel")[1]}</button>
                 {$map?buttons}
            </div>
          </div>
@@ -212,9 +212,10 @@ declare function local:export-trans-dialog($name, $options){
         let $selection := lxp:selection($textid, $trid)
         let $body := $selection?source/tei:text/tei:body
         let $limit := lxp:segment-limit()
-        let $whole-too-large := exists(($body//tei:seg[@xml:id])[$limit + 1])
+        let $parts := lxp:part-count(count($body//tei:seg[@xml:id]), $limit)
         return dialogs:modal-frame($name, map {
             "title": "Export translation",
+            "close-label": "Close",
             "subtitle": (lmd:get-metadata($selection?source, "title"), $textid)[1],
             "dsize": "modal-lg",
             "body": (
@@ -223,13 +224,9 @@ declare function local:export-trans-dialog($name, $options){
                         <label for="select-scope">Section</label>
                         <select id="select-scope" class="form-control">
                             <option value="all">{
-                                if ($whole-too-large) then attribute disabled {"disabled"} else (),
-                                if ($whole-too-large) then "The whole text (too large)" else "The whole text"
+                                if ($parts gt 1) then "The whole text (" || $parts || " parts)" else "The whole text"
                             }</option>
-                            <option value="page">{
-                                if ($whole-too-large) then attribute selected {"selected"} else (),
-                                "This page only"
-                            }</option>
+                            <option value="page">This page only</option>
                             {for $entry in lxp:sections($body)
                              return <option value="{$entry/@first-seg}:{$entry/@level}">{
                                  string-join(for $i in 2 to xs:integer($entry/@level) return "　") || $entry/@title
@@ -243,8 +240,15 @@ declare function local:export-trans-dialog($name, $options){
                         "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
                     })}
                 </div>,
-                (if ($whole-too-large) then
-                    <p class="text-muted">The whole text exceeds the PDF limit of {$limit} source segments. Choose a section or export the displayed page.</p>
+                (if ($parts gt 1) then
+                    <div data-export-parts="" class="mt-2 mb-3">
+                        <p class="mb-2">Download each part as a separate PDF.</p>
+                        <div class="d-flex flex-wrap">{
+                            for $n in 1 to $parts
+                            return <button type="button" class="btn btn-primary mr-2 mb-2" data-export-download=""
+                                data-part="{$n}" onclick="download_translation_pdf(this)">Download part {$n} of {$parts}</button>
+                        }</div>
+                    </div>
                  else ()),
                 <div data-export-progress="" hidden="hidden">
                     <progress class="w-100" aria-label="PDF export progress"/>
@@ -252,13 +256,13 @@ declare function local:export-trans-dialog($name, $options){
                 </div>,
                 <p class="text-danger mb-0" data-export-error="" role="alert" hidden="hidden"/>
             ),
-            "buttons": <button type="button" class="btn btn-primary" data-textid="{$textid}" data-trid="{$trid}"
-                data-start="{$options?start}" data-end="{$options?end}"
+            "buttons": <button type="button" class="btn btn-primary" data-export-download="" data-export-single=""
                 onclick="download_translation_pdf(this)">Download PDF</button>
         })
     } catch lxp:invalid | lxp:missing | lxp:forbidden {
         dialogs:modal-frame($name, map {
             "title": "Export translation",
+            "close-label": "Close",
             "body": <p role="alert">{$err:description}</p>
         })
     }

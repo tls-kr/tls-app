@@ -109,6 +109,26 @@ declare
 };
 
 declare
+    %test:assertEquals("seg-1,seg-2", "seg-3,seg-4", "seg-5", "part-3-of-3", "Whole text · Part 3 of 3")
+    function tests:export-parts-cover-text-in-order() as xs:string* {
+        let $segments := for $n in 1 to 5 return <tei:seg xml:id="seg-{$n}"/>
+        let $limit := xs:positiveInteger(2)
+        let $parts := for $n in 1 to lxp:part-count(count($segments), $limit)
+                      return lxp:whole-scope($segments, $n, $limit)
+        return (
+            for $part in $parts return string-join($part?segments/@xml:id, ","),
+            $parts[last()]?file-part,
+            $parts[last()]?label
+        )
+};
+
+declare
+    %test:assertError("lxp:invalid")
+    function tests:export-rejects-out-of-range-part() as map(*) {
+        lxp:whole-scope(<tei:seg xml:id="seg-1"/>, 2, xs:positiveInteger(1))
+};
+
+declare
     %test:assertTrue
     function tests:export-configures-positive-size-limit() as xs:boolean {
         lxp:segment-limit() gt 0

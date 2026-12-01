@@ -106,14 +106,37 @@ declare function lxp:segment-limit() as xs:positiveInteger {
 declare function lxp:check-size($scope as map(*), $limit as xs:positiveInteger) as empty-sequence() {
     if (count(subsequence($scope?segments, 1, $limit + 1)) > $limit) then
         error(xs:QName("lxp:too-large"), "PDF exports are limited to " || $limit ||
-            " source segments. Choose a smaller section or export the displayed page.")
+            " source segments per file. Download a whole-text part, a smaller section, or the displayed page.")
     else ()
+};
+
+declare function lxp:part-count($segments as xs:integer, $limit as xs:positiveInteger) as xs:integer {
+    ($segments + $limit - 1) idiv $limit
+};
+
+declare function lxp:whole-scope($segments as element(tei:seg)*, $part as item()?, $limit as xs:positiveInteger) as map(*) {
+    if (empty($part)) then map { "label": "Whole text", "segments": $segments }
+    else
+        let $parts := lxp:part-count(count($segments), $limit)
+        let $number := if ($part castable as xs:positiveInteger) then xs:integer($part) else ()
+        return
+            if (empty($number) or $number gt $parts) then
+                error(xs:QName("lxp:invalid"), "That PDF part is unavailable. Reopen the export dialog.")
+            else
+                map {
+                    "label": "Whole text · Part " || $number || " of " || $parts,
+                    "segments": subsequence($segments, ($number - 1) * $limit + 1, $limit),
+                    "file-part": "part-" || $number || "-of-" || $parts
+                }
 };
 
 declare function lxp:scope($body as element(tei:body), $params as map(*)) as map(*) {
     let $segments := $body//tei:seg[@xml:id]
-    return switch ($params?scope)
-        case "all" return map { "label": "Whole text", "segments": $segments }
+    return
+    if (exists($params?part) and $params?scope != "all") then
+        error(xs:QName("lxp:invalid"), "PDF parts are available for whole-text exports.")
+    else switch ($params?scope)
+        case "all" return lxp:whole-scope($segments, $params?part, lxp:segment-limit())
         case "page" return
             let $start := $segments[@xml:id = $params?start][1]
             let $end := $segments[@xml:id = $params?end][1]
@@ -383,7 +406,7 @@ declare function lxp:export($params as map(*)) as empty-sequence() {
                     error(xs:QName("lxp:empty"), "There is no translation in this scope. Choose another scope or include Chinese text.")
                 else
                     let $pdf := lxp:pdf(lxp:pdf-document($selection, $scope, $rows, $params), $config:get-config//repo:export-pdf)
-                    let $filename := replace(string-join(($params?textid, $params?trid, $params?scope), "-"), "[^A-Za-z0-9_.\-]", "_") || ".pdf"
+                    let $filename := replace(string-join(($params?textid, $params?trid, $params?scope, $scope?file-part), "-"), "[^A-Za-z0-9_.\-]", "_") || ".pdf"
                     return (
                         response:set-header("Content-Disposition", 'attachment; filename="' || $filename || '"'),
                         response:stream-binary($pdf, "application/pdf", ())

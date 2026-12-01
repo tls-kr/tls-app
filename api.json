@@ -1360,6 +1360,7 @@
                     { "name": "textid", "in": "query", "required": true, "schema": { "type": "string" } },
                     { "name": "trid", "in": "query", "required": true, "schema": { "type": "string" } },
                     { "name": "scope", "in": "query", "required": true, "schema": { "type": "string", "enum": ["all", "page", "section"] } },
+                    { "name": "part", "in": "query", "description": "Whole-text PDF part number, starting at one", "schema": { "type": "integer", "minimum": 1 } },
                     { "name": "start", "in": "query", "schema": { "type": "string" } },
                     { "name": "end", "in": "query", "schema": { "type": "string" } },
                     { "name": "section", "in": "query", "schema": { "type": "string" } },

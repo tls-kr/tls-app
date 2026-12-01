@@ -104,8 +104,9 @@ can affect text copied from runs of supplementary characters. The PDF
 outline follows the source sections represented in the export. Commentary
 segments use the same pale green background as the text view. The running
 header identifies the original text and credits the translation. Exports
-are limited to 50,000 source segments per request. Set `max-segments` on `export-pdf` in
-`repo-config.xml` to change the limit.
+are limited to 50,000 source segments per PDF. Larger whole-text exports
+offer individually downloadable parts. Set `max-segments` on `export-pdf`
+in `repo-config.xml` to change the limit.
 
 ## Memo
 A xquery script 'stat.xql' in modules can be used to create a report of the content of the database. It can be executed with a cron job, to automate this action. For this to work, the following has to be added to the exist conf.xml file:
