@@ -212,7 +212,8 @@ declare function local:export-trans-dialog($name, $options){
         let $selection := lxp:selection($textid, $trid)
         let $body := $selection?source/tei:text/tei:body
         let $limit := lxp:segment-limit()
-        let $parts := lxp:part-count(count($body//tei:seg[@xml:id]), $limit)
+        let $layout := lxp:parts($body//tei:seg[@xml:id], $limit)
+        let $parts := count($layout)
         return dialogs:modal-frame($name, map {
             "title": "Export translation",
             "close-label": "Close",
@@ -234,7 +235,7 @@ declare function local:export-trans-dialog($name, $options){
                         </select>
                     </div>
                     {lrh:form-control-checkbox(map {
-                        "id": "include-source", "label": "Include Chinese text", "col": "col-md-3"
+                        "id": "include-source", "label": "Include Chinese text", "col": "col-md-3", "checked": true()
                     })}
                     {lrh:form-control-checkbox(map {
                         "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
@@ -244,9 +245,11 @@ declare function local:export-trans-dialog($name, $options){
                     <div data-export-parts="" class="mt-2 mb-3">
                         <p class="mb-2">Download each part as a separate PDF.</p>
                         <div class="d-flex flex-wrap">{
-                            for $n in 1 to $parts
+                            for $part at $n in $layout
                             return <button type="button" class="btn btn-primary mr-2 mb-2" data-export-download=""
-                                data-part="{$n}" onclick="download_translation_pdf(this)">Download part {$n} of {$parts}</button>
+                                data-part="{$n}" onclick="download_translation_pdf(this)">{
+                                    string-join(("Download part " || $n || " of " || $parts, lxp:juan-label($part)), " · ")
+                                }</button>
                         }</div>
                     </div>
                  else ()),

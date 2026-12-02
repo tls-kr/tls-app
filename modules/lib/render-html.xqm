@@ -606,7 +606,9 @@ declare function lrh:form-control-input($map){
 
 declare function lrh:form-control-checkbox($map){
  <div class="{$map?col} form-group ui-widget" id="{$map?id}-group" style="{if (string-length($map?value) = -1) then 'display:None;' else () }">
- <input id="{$map?id}" type="checkbox" class="form-control" value="{$map?value}"/>
+ <input id="{$map?id}" type="checkbox" class="form-control" value="{$map?value}">{
+   if ($map?checked) then attribute checked {"checked"} else ()
+ }</input>
  <label for="{$map?id}">{$map?label}</label>
  {$map?extra-elements}
  </div>

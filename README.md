@@ -100,12 +100,16 @@ service at the locations in `repo-config.xml` under `export-pdf`, or set
 the three attributes to the corresponding local `file:` URIs. Test a
 bilingual download with supplementary Han characters after deployment.
 FOP's [PDF Unicode mapping issue](https://issues.apache.org/jira/browse/FOP-3346)
-can affect text copied from runs of supplementary characters. The PDF
+can affect text copied from runs of supplementary characters. If FOP
+crashes while writing its Unicode font map, the export is retried with
+visible `[U+…]` placeholders for supplementary characters as needed. The PDF
 outline follows the source sections represented in the export. Commentary
 segments use the same pale green background as the text view. The running
-header identifies the original text and credits the translation. Exports
+header identifies the original text, credits the translation, and links to
+the first segment on each page. Exports
 are limited to 50,000 source segments per PDF. Larger whole-text exports
-offer individually downloadable parts. Set `max-segments` on `export-pdf`
+offer individually downloadable parts. Parts follow juan boundaries
+where possible and list the juan they cover. Set `max-segments` on `export-pdf`
 in `repo-config.xml` to change the limit.
 
 ## Memo

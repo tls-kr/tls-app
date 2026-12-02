@@ -100,7 +100,7 @@ declare
         let $document := lxp:pdf-document($selection, $scope, lxp:rows($scope, $translation, $params), $params)
         let $header := $document//*:static-content[@flow-name = "xsl-region-before"]
         let $heading := $document//*:table-cell[*:block/@id = "seg-KR_1"]
-        let $commentary := $document//*:table-row[*:table-cell/*:block/@id = "seg-KR_2"]
+        let $commentary := $document//*:table-body[*:table-cell/*:block/@id = "seg-KR_2"]
         return
             contains(string($header), "原文") and contains(string($header), "A. Translator · 1928") and
             $heading/@padding-top = "9pt" and $heading//*:block[@font-size = "13pt"]/@font-weight = "bold" and
@@ -126,6 +126,89 @@ declare
     %test:assertError("lxp:invalid")
     function tests:export-rejects-out-of-range-part() as map(*) {
         lxp:whole-scope(<tei:seg xml:id="seg-1"/>, 2, xs:positiveInteger(1))
+};
+
+declare
+    %test:assertEquals("Juan 1", "Juan 2–3", "seg_CHANT_002-0", "seg_CHANT_002-1", "Whole text · Part 2 of 2 · Juan 2–3")
+    function tests:export-parts-follow-legacy-juan-boundaries() as xs:string* {
+        let $body := <tei:body>
+            <tei:p><tei:seg xml:id="preface"/></tei:p>
+            <tei:div><tei:seg xml:id="seg_CHANT_001-1"/><tei:seg xml:id="seg_CHANT_002-0"/></tei:div>
+            <tei:div><tei:seg xml:id="seg_CHANT_002-1"/><tei:seg xml:id="seg_CHANT_002-2"/></tei:div>
+            <tei:div><tei:seg xml:id="seg_CHANT_003-1"/></tei:div>
+        </tei:body>
+        let $segments := $body//tei:seg
+        let $limit := xs:positiveInteger(4)
+        let $parts := lxp:parts($segments, $limit)
+        let $first := lxp:whole-scope($segments, 1, $limit)
+        let $second := lxp:whole-scope($segments, 2, $limit)
+        return (
+            $parts ! lxp:juan-label(.),
+            string($first?segments[last()]/@xml:id),
+            string($second?segments[1]/@xml:id),
+            $second?label
+        )
+};
+
+declare
+    %test:assertEquals("Juan 3, 5", "Juan 6 (portion 1 of 2)", "Juan 6 (portion 2 of 2)", "2", "2", "1")
+    function tests:export-parts-handle-number-gaps-and-oversized-juan() as xs:string* {
+        let $body := <tei:body><tei:div>
+            <tei:div type="juan" n="003"><tei:seg xml:id="s1"/></tei:div>
+            <tei:div type="juan" n="005"><tei:seg xml:id="s2"/></tei:div>
+            <tei:div type="juan" n="006"><tei:seg xml:id="s3"/><tei:seg xml:id="s4"/><tei:seg xml:id="s5"/></tei:div>
+        </tei:div></tei:body>
+        let $parts := lxp:parts($body//tei:seg, xs:positiveInteger(2))
+        return ($parts ! lxp:juan-label(.), $parts?count ! string(.))
+};
+
+declare
+    %test:assertEquals("𪷏", "𪷏[U+25BE4]", "[U+1F600]", "true")
+    function tests:export-unicode-fallback-retains-bookmarks-and-marks-replacements() as xs:string* {
+        let $document :=
+            <fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format">
+                <fo:bookmark-tree><fo:bookmark><fo:bookmark-title>𪷏</fo:bookmark-title></fo:bookmark></fo:bookmark-tree>
+                <fo:page-sequence><fo:flow>
+                    <fo:block><fo:basic-link>Source</fo:basic-link></fo:block>
+                    <fo:block id="han"><fo:inline font-family="TLS Han B">𪷏𥯤</fo:inline></fo:block>
+                    <fo:block id="other">😀</fo:block>
+                </fo:flow></fo:page-sequence>
+            </fo:root>
+        let $fallback := lxp:pdf-unicode-fallback($document, 1)
+        return (
+            string($fallback//*:bookmark-title),
+            string($fallback//*:block[@id = "han"]),
+            string($fallback//*:block[@id = "other"]),
+            string(exists($fallback//*:block[contains(., "Some supplementary characters")]))
+        )
+};
+
+declare
+    %test:assertEquals("true", "false", "false", "true")
+    function tests:export-only-retries-fop-cmap-bounds-errors() as xs:string* {
+        let $exception := "java.lang.ArrayIndexOutOfBoundsException"
+        let $frame := "at org.apache.fop.pdf.PDFToUnicodeCMap$ToUnicodeCMapBuilder.writeBFCharEntries(PDFToUnicodeCMap.java:128)"
+        return (
+            lxp:pdf-cmap-error(($exception, $frame)),
+            lxp:pdf-cmap-error($exception),
+            lxp:pdf-cmap-error($frame),
+            lxp:pdf-cmap-error("Caused by: " || $exception)
+        ) ! string(.)
+};
+
+declare
+    %test:assertEquals("https://hxwd.org/textview.html?location=KR_1&amp;prec=2&amp;foll=28", "first-including-carryover", "true")
+    function tests:export-page-header-links-to-the-first-rendered-row() as xs:string* {
+        let $rows := map { "id": "KR_1", "source": "甲", "translation": "First" }
+        let $params := map { "textid": "KR", "include-source": true() }
+        let $document := lxp:pdf-document(map {}, map { "label": "Whole text" }, $rows, $params)
+        let $marker := $document//*:marker[@marker-class-name = "export-page-location"]
+        let $anchor := $marker/*:basic-link
+        return (
+            string($anchor),
+            string($document//*:retrieve-marker/@retrieve-position),
+            string($anchor/@external-destination = ("url('" || string($anchor) || "')"))
+        )
 };
 
 declare

@@ -24,6 +24,7 @@ import module namespace dbu="http://exist-db.org/xquery/utility/db" at "../db-ut
 import module namespace toc="http://hxwd.org/lib/toc" at "toc.xqm";
 
 declare namespace fo="http://www.w3.org/1999/XSL/Format";
+declare namespace exerr="http://www.exist-db.org/xqt-errors/";
 declare namespace repo="http://exist-db.org/xquery/repo";
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
 declare namespace tls="http://hxwd.org/ns/1.0";
@@ -114,18 +115,116 @@ declare function lxp:part-count($segments as xs:integer, $limit as xs:positiveIn
     ($segments + $limit - 1) idiv $limit
 };
 
+(: Legacy TLS texts record juan in the ID of the opening segment,
+ : for example CH7x2046_CHANT_046-h2s2. Use the division boundary,
+ : since trailing segments can carry the next number in their IDs. :)
+declare function lxp:juan-boundaries($body as element(tei:body)?) as map(*)* {
+    let $explicit := $body//tei:div[@type = "juan"]
+    let $divisions := if (exists($explicit)) then $explicit else $body/tei:div
+    let $starts :=
+        for $division in $divisions
+        let $first := string(($division//tei:seg[@xml:id])[1]/@xml:id)
+        where $first != ""
+        let $encoded := analyze-string($first, "_([0-9]{3,})-[^_]+$")/fn:match/fn:group/string()
+        let $label := (normalize-space($division/@n)[exists($explicit) and . != ""], $encoded)[1]
+        let $number := if ($label castable as xs:integer) then xs:integer($label) else ()
+        let $juan := if (exists($number)) then (if ($number gt 0) then string($number) else ()) else $label
+        where exists($juan) or exists($explicit)
+        return map { "id": $first, "juan": $juan, "direct": exists($division/parent::tei:body) }
+    for $start at $i in $starts
+    where exists($explicit) or $i = 1 or $start?juan ne $starts[$i - 1]?juan
+    return $start
+};
+
+declare function lxp:split-unit($unit as map(*), $limit as xs:positiveInteger) as map(*)* {
+    let $parts := lxp:part-count($unit?count, $limit)
+    for $n in 1 to $parts
+    let $offset := ($n - 1) * $limit
+    return map {
+        "start": $unit?start + $offset,
+        "count": min(($limit, $unit?count - $offset)),
+        "juans": $unit?juans,
+        "portion": if (exists($unit?juans) and $parts gt 1) then " (portion " || $n || " of " || $parts || ")" else ()
+    }
+};
+
+declare function lxp:parts($segments as element(tei:seg)*, $limit as xs:positiveInteger) as map(*)* {
+    let $count := count($segments)
+    let $whole := map { "start": 1, "count": $count }
+    let $body := ($segments[1]/ancestor::tei:body)[1]
+    let $boundaries :=
+        if ($count gt $limit) then lxp:juan-boundaries($body)
+        else ()
+    return
+        if (empty($boundaries)) then lxp:split-unit($whole, $limit)
+        else
+            let $by-id := map:merge(for $boundary in $boundaries return map:entry($boundary?id, $boundary))
+            let $starts :=
+                if (every $boundary in $boundaries satisfies $boundary?direct) then
+                    (: Count the top-level divisions instead of walking every segment. :)
+                    fold-left($body/*, map { "pos": 1, "starts": () }, function($state, $child) {
+                        let $ids := $child/descendant-or-self::tei:seg/@xml:id
+                        let $boundary := $by-id(string($ids[1]))
+                        let $start :=
+                            if (exists($ids) and ($state?pos = 1 or exists($boundary))) then
+                                map { "start": $state?pos, "juans": $boundary?juan }
+                            else ()
+                        return map { "pos": $state?pos + count($ids), "starts": ($state?starts, $start) }
+                    })?starts
+                else
+                    for $id at $pos in $segments/@xml:id
+                    let $boundary := $by-id(string($id))
+                    where $pos = 1 or exists($boundary)
+                    return map { "start": $pos, "juans": $boundary?juan }
+            let $units :=
+                for $start at $i in $starts
+                let $end := ($starts[$i + 1]?start, $count + 1)[1]
+                return map:put($start, "count", $end - $start?start)
+            let $packed := fold-left($units, map { "finished": (), "current": () },
+                function($state, $unit) {
+                    let $current := $state?current
+                    return
+                        if ($unit?count gt $limit) then
+                            map { "finished": ($state?finished, $current, lxp:split-unit($unit, $limit)), "current": () }
+                        else if (empty($current) or $current?count + $unit?count gt $limit) then
+                            map { "finished": ($state?finished, $current), "current": $unit }
+                        else
+                            map:put($state, "current", map {
+                                "start": $current?start,
+                                "count": $current?count + $unit?count,
+                                "juans": ($current?juans, $unit?juans)
+                            })
+                })
+            return ($packed?finished, $packed?current)
+};
+
+declare function lxp:juan-label($part as map(*)) as xs:string? {
+    let $juans := $part?juans
+    return
+        if (empty($juans)) then ()
+        else
+            let $consecutive := count($juans) gt 1 and
+                (every $i in 2 to count($juans) satisfies
+                    ($juans[$i] castable as xs:integer and $juans[$i - 1] castable as xs:integer and
+                    number($juans[$i]) = number($juans[$i - 1]) + 1))
+            let $range := if ($consecutive) then $juans[1] || "–" || $juans[last()] else string-join($juans, ", ")
+            return "Juan " || $range || $part?portion
+};
+
 declare function lxp:whole-scope($segments as element(tei:seg)*, $part as item()?, $limit as xs:positiveInteger) as map(*) {
     if (empty($part)) then map { "label": "Whole text", "segments": $segments }
     else
-        let $parts := lxp:part-count(count($segments), $limit)
+        let $layout := lxp:parts($segments, $limit)
+        let $parts := count($layout)
         let $number := if ($part castable as xs:positiveInteger) then xs:integer($part) else ()
+        let $selected := $layout[$number]
         return
-            if (empty($number) or $number gt $parts) then
+            if (empty($selected)) then
                 error(xs:QName("lxp:invalid"), "That PDF part is unavailable. Reopen the export dialog.")
             else
                 map {
-                    "label": "Whole text · Part " || $number || " of " || $parts,
-                    "segments": subsequence($segments, ($number - 1) * $limit + 1, $limit),
+                    "label": string-join(("Whole text · Part " || $number || " of " || $parts, lxp:juan-label($selected)), " · "),
+                    "segments": subsequence($segments, $selected?start, $selected?count),
                     "file-part": "part-" || $number || "-of-" || $parts
                 }
 };
@@ -254,13 +353,26 @@ declare function lxp:cell-style($row as map(*)) as attribute()* {
     )
 };
 
+declare function lxp:segment-url($id as xs:string) as xs:string {
+    "https://hxwd.org/textview.html?location=" || encode-for-uri($id) || "&amp;prec=2&amp;foll=28"
+};
+
+declare function lxp:page-marker($id as xs:string) as element(fo:marker) {
+    let $url := lxp:segment-url($id)
+    return
+        <fo:marker marker-class-name="export-page-location">
+            <fo:basic-link external-destination="url('{$url}')">{$url}</fo:basic-link>
+        </fo:marker>
+};
+
 declare function lxp:pdf-body($rows as map(*)*, $params as map(*)) as element()* {
     if ($params?include-source) then
         <fo:table table-layout="fixed" width="100%">
             {lxp:parallel-columns()}
-            <fo:table-body>{
-                for $row in $rows
-                return <fo:table-row>
+            {for $row in $rows
+                (: FOP registers markers on table bodies across split rows. :)
+                return <fo:table-body>
+                    {lxp:page-marker($row?id)}
                     <fo:table-cell padding="4pt" border-top="0.5pt solid #ccc">
                         {lxp:cell-style($row)}
                         <fo:block id="seg-{$row?id}">
@@ -272,14 +384,14 @@ declare function lxp:pdf-body($rows as map(*)*, $params as map(*)) as element()*
                         {lxp:cell-style($row)}
                         {lxp:row-text($row?translation, $row)}
                     </fo:table-cell>
-                </fo:table-row>
-            }</fo:table-body>
+                </fo:table-body>}
         </fo:table>
     else
         for $row in $rows
         return <fo:block id="seg-{$row?id}" space-after="5pt">{
             if ($row?commentary) then attribute background-color {$lxp:commentary-background} else (),
             if ($row?heading) then attribute space-before {"6pt"} else (),
+            lxp:page-marker($row?id),
             lxp:row-label($row, $params),
             lxp:row-text($row?translation, $row)
         }</fo:block>
@@ -312,6 +424,10 @@ declare function lxp:running-header($credit as xs:string, $date as xs:string?, $
                         </fo:table-body>
                     </fo:table>
                 else <fo:block padding-bottom="4pt">{$translation}</fo:block>}
+                <fo:block font-size="8pt" padding-left="4pt" padding-bottom="3pt" color="#174b85">
+                    <fo:retrieve-marker retrieve-class-name="export-page-location"
+                        retrieve-position="first-including-carryover" retrieve-boundary="page"/>
+                </fo:block>
             </fo:block>
         </fo:static-content>
 };
@@ -321,7 +437,7 @@ declare function lxp:pdf-document($selection as map(*), $scope as map(*), $rows 
     let $translation-title := lmd:get-metadata($selection?translation, "title")
     let $credit := string-join(lmd:get-metadata($selection?translation, "resp") ! normalize-space(.), ", ")
     let $header := lxp:running-header($credit, lxp:translation-date($selection?translation), boolean($params?include-source))
-    let $url := "https://hxwd.org/textview.html?location=" || encode-for-uri($scope?segments[1]/@xml:id)
+    let $url := lxp:segment-url($rows[1]?id)
     let $bookmarks := lxp:bookmarks($selection?source/tei:text/tei:body/tei:div, $rows?segment)
     let $batch-size := 3000
     return
@@ -359,6 +475,42 @@ declare function lxp:pdf-document($selection as map(*), $scope as map(*), $rows 
         </fo:root>
 };
 
+declare function lxp:pdf-cmap-error($trace as xs:string*) as xs:boolean {
+    (: HotSpot can omit the stack and message when the same bounds error repeats. :)
+    deep-equal($trace, "Caused by: java.lang.ArrayIndexOutOfBoundsException") or
+    (exists($trace[contains(., "ArrayIndexOutOfBoundsException")]) and
+     exists($trace[contains(., "org.apache.fop.pdf.PDFToUnicodeCMap$ToUnicodeCMapBuilder.writeBFCharEntries")]))
+};
+
+declare function lxp:pdf-unicode-fallback($document as element(fo:root), $keep as xs:integer) as node() {
+    let $retained :=
+        if ($keep = 0) then ""
+        else codepoints-to-string(subsequence(distinct-values(
+            for $run in $document//fo:inline[@font-family = "TLS Han B"]
+            return string-to-codepoints($run)[. gt 65535]
+        ), 1, $keep))
+    return transform:transform($document, doc($config:app-root || "/modules/lib/pdf-unicode-fallback.xsl"),
+        <parameters><param name="retained" value="{$retained}"/></parameters>)
+};
+
+declare function lxp:render-pdf($render as function(*), $document as element(fo:root), $fop as element(), $keep as xs:integer?) as xs:base64Binary {
+    try {
+        let $layout := if (exists($keep)) then lxp:pdf-unicode-fallback($document, $keep) else $document
+        return $render($layout, "application/pdf", (), $fop)
+    } catch * {
+        if (lxp:pdf-cmap-error($exerr:java-stack-trace) and (empty($keep) or $keep gt 0) and
+            exists($document//text()[matches(., "[&#x10000;-&#x10FFFF;]")])) then (
+            util:log("warn", "Retrying translation PDF with Unicode placeholders after a FOP font-map error."),
+            (: Two UTF-16 units per supplementary glyph, plus FOP's default
+             : entries. Keep the first pass below the 100-entry block boundary. :)
+            lxp:render-pdf($render, $document, $fop, if (empty($keep)) then 48 else 0)
+        ) else (
+            util:log("error", "Translation PDF generation failed: " || $err:description),
+            error(xs:QName("lxp:renderer"), "The server could not generate the PDF. Try again or select a smaller section.")
+        )
+    }
+};
+
 declare function lxp:pdf($document as element(fo:root), $fonts as element()?) as xs:base64Binary {
     let $render := function-lookup(QName("http://exist-db.org/xquery/xslfo", "render"), 4)
     return
@@ -381,12 +533,7 @@ declare function lxp:pdf($document as element(fo:root), $fonts as element()?) as
                         </font>
                     }</fonts></renderer></renderers>
                 </fop>
-            return try {
-                $render($document, "application/pdf", (), $fop)
-            } catch * {
-                util:log("error", "Translation PDF generation failed: " || $err:description),
-                error(xs:QName("lxp:renderer"), "The server could not generate the PDF. Try again or select a smaller section.")
-            }
+            return lxp:render-pdf($render, $document, $fop, ())
 };
 
 declare function lxp:export($params as map(*)) as empty-sequence() {
