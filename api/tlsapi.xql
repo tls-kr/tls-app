@@ -1329,43 +1329,54 @@ return data($seg/@xml:id)
  
  
 declare function local:pblink($slot, $ed, $node, $marker){
-let $segid := if ($marker = '&lt;') then data(reverse($node/preceding::tei:seg|$node/ancestor-or-self::tei:seg)[1]/@xml:id) 
-  else data(($node/following::tei:seg)[1]/@xml:id)
+let $text := $node/ancestor::tei:TEI[1]
+let $segid := ($node/ancestor::tei:seg[1],
+               $node/following::tei:seg[ancestor::tei:TEI[1] is $text][1])[1]/@xml:id
 return
+if ($segid) then
 <li class="page-item"><small><a class="page-link" onclick="get_facs_for_page('{$slot}', '{$config:tls-facs-root || $config:ed-img-map?($ed) || $node/@facs}', '{$ed}', '{$segid}')">{$marker}</a></small></li>
+else ()
 };
 
 declare function tlsapi:get-facs-for-page($map as map(*)){
- let $seg := collection($config:tls-texts-root)//tei:seg[@xml:id=$map?segid]
+ let $seg := (collection($config:tls-texts-root)//tei:seg[@xml:id=$map?segid])[1]
  return if (not($seg)) then (remote:get-facs-for-page($map)) else
  let $slot := $map?slot
- ,$textid := tokenize($map?segid, "_")[1]
  ,$ed := $map?pbed
- ,$pb := ($seg//tei:pb[@ed=$ed] | ($seg/preceding::tei:pb[@ed=$ed])[last()])[1]
-(: ,$fac := $pb/@facs:)
- ,$img := $config:tls-facs-root || $config:ed-img-map?($ed) || $pb/@facs
- , $p1 := reverse($pb/preceding::tei:pb[@ed=$ed])[6]
- return 
+ ,$text := $seg/ancestor::tei:TEI[1]
+ ,$pb := (
+   ($seg//tei:pb[@ed = $ed][normalize-space(@facs)])[1],
+   $seg/preceding::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][1],
+   $seg/following::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][1]
+ )[1]
+ return
+ if (empty($pb)) then
+   <div class="alert alert-warning" role="alert">No facsimile page available for this edition.</div>
+ else 
+ let $img := $config:tls-facs-root || $config:ed-img-map?($ed) || $pb/@facs
+ ,$previous := reverse($pb/preceding::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][position() le 6])
+ ,$next := $pb/following::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][position() le 6]
+ return
  <div id="viewer-wrap-{$slot}" class="card ann-dialog" style="top: 50px; left: {$map?left}px; width: {$map?width}px; height: 50px;">
  <button type="button" class="close" onclick="hide_form('viewer-wrap-{$slot}')" aria-label="Close" title="Close"><img class="icon" src="resources/icons/open-iconic-master/svg/circle-x.svg"/></button>
     <span>{$config:wits?(data($ed))}</span><span type="button" onclick="move_to_page('{$slot}')" aria-label="GoTo" title="Go to displayed page"><img class="icon" src="resources/icons/open-iconic-master/svg/arrow-circle-bottom.svg"/></span>
     <span id="current-page-{$slot}" style="display:None">{'pb_' || $ed || '_' || data($pb/@n)}</span>
     <ul class="pagination">
-    {local:pblink($slot, $ed, $p1, '&lt;')}    
-    {for $c in reverse(reverse(($pb/preceding::tei:pb[@ed=$ed]))[position()< 6])
+    {local:pblink($slot, $ed, $previous[6], '&lt;')}
+    {for $c in reverse(subsequence($previous, 1, 5))
     let $n := tokenize(data($c/@n), '-')[last()]
     , $cimg := $config:tls-facs-root || $config:ed-img-map?($ed) || $c/@facs
     return
     <li class="page-item"><small><a id="pb_{$ed}_{data($c/@n)}" class="page-link" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($c/@n)}', {{type : 'image', url : '{$cimg}'}})">{$n}</a></small></li>
     }    
     <li class="page-item"><small><a  id="pb_{$ed}_{data($pb/@n)}" class="page-link font-weight-bold" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($pb/@n)}', {{type : 'image', url : '{$img}'}})">{tokenize(data($pb/@n), '-')[last()]}</a></small></li>
-    {for $c in ($pb/following::tei:pb[@ed=$ed])[position()< 6]
+    {for $c in subsequence($next, 1, 5)
     let $n := tokenize(data($c/@n), '-')[last()]
     , $cimg := $config:tls-facs-root || $config:ed-img-map?($ed) || $c/@facs
     return
     <li class="page-item"><small><a id="pb_{$ed}_{data($c/@n)}" class="page-link" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($c/@n)}', {{type : 'image', url : '{$cimg}'}})">{$n}</a></small></li>
     }
-    {local:pblink($slot, $ed, $p1, '&gt;')}
+    {local:pblink($slot, $ed, $next[6], '&gt;')}
     </ul>
 
  <div id="viewer{$slot}" class="card ann-dialog overflow-auto" style="top: 100px; left: {$map?left}px; width: {$map?width}px; height: {$map?height}px;">  

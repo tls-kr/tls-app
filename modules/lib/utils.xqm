@@ -93,6 +93,15 @@ declare function lu:get-seg($sid as xs:string){
        (collection($config:tls-texts-root)//tei:seg[@xml:id=$sid])[1]        
 };
 
+declare function lu:get-seg($sid, $allow-corpus-fallback){
+    let $location :=  tokenize($sid, '_')
+    return
+    if (count($location) > 1) then
+        (collection($config:tls-texts-root)/tei:TEI[@xml:id=$location[1]]//tei:seg[@xml:id=$sid])[1]
+    else
+       (collection($config:tls-texts-root)//tei:TEI[@xml:id=$location[1]]//tei:seg)[1]        
+};
+
 declare function lu:next-n-segs($startseg as xs:string, $n as xs:int?){
 let $targetseg := collection($config:tls-texts-root)//tei:seg[@xml:id=$startseg]
 return

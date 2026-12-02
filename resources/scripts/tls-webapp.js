@@ -40,9 +40,12 @@ $(function() {
   }
   catch (err) {}
   get_swls();
-  // Record visit asynchronously so the DB write doesn't block the initial render
-  var _vsid = new URLSearchParams(window.location.search).get('location');
-  if (_vsid) { $.get('api/record_visit?location=' + encodeURIComponent(_vsid)); }
+  // Record the segment displayed in the local text view.
+  const segmentId = $('#results .mark:first > .zh').attr('id');
+  const mode = new URLSearchParams(window.location.search).get('mode');
+  if (segmentId && mode !== 'remote') {
+    $.get('api/record_visit', { location: segmentId });
+  }
   // Lazy-load the TOC on first dropdown open. get_toc is a heavyweight
   // query (cold cache is seconds; prod has hit Cloudflare's 100s limit)
   // and most readers never open the menu. Fetch on demand: user clicks
@@ -431,8 +434,8 @@ function get_canvas_for_page(slot, myid){
 }; 
  
 function get_facs_for_page(slot, pbfacs, pbed, segid){
-//  var location = $('#chunkcol-left').children('div').eq(0).children('div').eq(0).attr('id');
-  var location = $('.zh')[0].attributes['id'].nodeValue;
+  var location = segid || $('#chunkcol-left .zh[id]').first().attr('id');
+  if (!location) { return; }
   var dw = document.documentElement.clientWidth;
   var dh = document.documentElement.clientHeight;
   var new_height = $('#chunkcol-left').outerHeight();
@@ -582,34 +585,166 @@ function store_new_translation(slot, textid, trid){
     
 };
 
-// called from export tranlation dialog
-// slot is slot1 or slot2, 
-function export_new_translation(slot, textid, trid){
-  var lang = $('#select-lang').val()
-  var transl = $('#select-transl').val()
-  var bibl = $('#input-biblio').val()
-  var trtitle = $('#select-trtitle').val()
-  var rel = $('#select-rel').val()
-  var vis = $('input[name=visradio]:checked').val()
-  var copy = $('input[name=copradio]:checked').val()
-  var type = $('input[name=typradio]:checked').val()
-  
-  $.ajax({
-  type : "GET",
-  dataType : "html",
-  url : "api/export_new_translation?lang="+lang+"&textid="+textid+"&transl="+transl+"&trtitle="+trtitle+"&bibl="+bibl+"&vis="+vis+"&copy="+copy+"&type="+type+"&rel="+rel+"&trid="+ trid, 
-  success : function(resp){
-  // todo : reload the selector with latest information
-  $('#new-translation-dialog').modal('hide');
-  $('#new-ai-trans-dialog').modal('hide');
-  reload_selector(slot, trid);
-  toastr.info("New work has been saved.", "HXWD says:")  
-  }
+async function open_translation_export(button) {
+  const source = document.querySelectorAll('#chunkcol-left > .row > [lang="zho"][id]');
+  const options = {
+    textid: button.dataset.textid,
+    trid: button.dataset.trid,
+    start: source.length ? source[0].id : '',
+    end: source.length ? source[source.length - 1].id : ''
+  };
+  $('.modal').modal('hide');
+  const modal = $(
+    '<div id="export-trans-dialog" class="modal" tabindex="-1" role="dialog" aria-label="Export translation">' +
+      '<div class="modal-dialog modal-lg" role="document"><div class="modal-content">' +
+        '<div class="modal-header"><h5>Export translation</h5></div>' +
+        '<div class="modal-body"><p class="mb-0" role="status">Preparing for translation export</p></div>' +
+        '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button></div>' +
+      '</div></div>' +
+    '</div>'
+  ).appendTo(document.body);
+  const dialog = modal[0];
+  Object.assign(dialog.dataset, options);
+  const controller = new AbortController();
+  modal.one('hidden.bs.modal', function () {
+    controller.abort();
+    modal.remove();
   });
-    
-};
+  modal.modal('show');
 
+  try {
+    const params = new URLSearchParams({name: 'export-trans-dialog', options: JSON.stringify(options)});
+    const response = await fetch('api/dialogs_dispatcher?' + params, {signal: controller.signal});
+    if (!response.ok) {
+      throw new Error('The export dialog could not be prepared. Close it and try again.');
+    }
+    const markup = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const content = markup.querySelector('#export-trans-dialog .modal-content');
+    if (!content) {
+      throw new Error('The export dialog could not be prepared. Close it and try again.');
+    }
+    if (!controller.signal.aborted) {
+      dialog.querySelector('.modal-content').replaceWith(content);
+      if (dialog.querySelector('#select-scope')) {
+        dialog.addEventListener('change', function () {
+          refresh_translation_export_controls(dialog);
+        });
+        refresh_translation_export_controls(dialog);
+      }
+      modal.modal('handleUpdate');
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      const status = dialog.querySelector('[role="status"]');
+      status.setAttribute('role', 'alert');
+      status.textContent = error.message;
+    }
+  }
+}
 
+function translation_export_choice(dialog) {
+  const selection = dialog.querySelector('#select-scope').value;
+  const includeSource = dialog.querySelector('#include-source').checked;
+  const includeSegid = dialog.querySelector('#include-segid').checked;
+  return {
+    selection: selection,
+    includeSource: includeSource,
+    includeSegid: includeSegid,
+    key: [selection, includeSource, includeSegid].join('/')
+  };
+}
+
+function refresh_translation_export_controls(dialog) {
+  const choice = translation_export_choice(dialog);
+  const parts = dialog.querySelector('[data-export-parts]');
+  const showParts = parts && choice.selection === 'all';
+  if (parts) {
+    parts.hidden = !showParts;
+  }
+  dialog.querySelector('[data-export-single]').hidden = Boolean(showParts);
+  dialog.querySelectorAll('[data-export-download]').forEach(function (button) {
+    if (!button.dataset.label) {
+      button.dataset.label = button.textContent.trim();
+    }
+    const completed = (button.dataset.completed || '').split(' ').includes(choice.key);
+    button.classList.toggle('btn-primary', !completed);
+    button.classList.toggle('btn-outline-success', completed);
+    button.textContent = completed ? '✓ ' + button.dataset.label + ' again' : button.dataset.label;
+    button.title = completed ? 'Download already started for these options' : '';
+  });
+}
+
+async function download_translation_pdf(button) {
+  const dialog = button.closest('.modal');
+  const errorMessage = dialog.querySelector('[data-export-error]');
+  const progress = dialog.querySelector('[data-export-progress]');
+  const status = dialog.querySelector('[data-export-status]');
+  const controls = dialog.querySelectorAll('[data-export-download], #select-scope, #include-source, #include-segid');
+  const choice = translation_export_choice(dialog);
+  const scope = ['all', 'page'].includes(choice.selection) ? choice.selection : 'section';
+  const params = new URLSearchParams({
+    textid: dialog.dataset.textid,
+    trid: dialog.dataset.trid,
+    scope: scope,
+    'include-source': choice.includeSource,
+    'include-segid': choice.includeSegid
+  });
+  if (scope === 'page') {
+    params.set('start', dialog.dataset.start);
+    params.set('end', dialog.dataset.end);
+  }
+  if (scope === 'section') {
+    params.set('section', choice.selection);
+  }
+  if (scope === 'all' && button.dataset.part) {
+    params.set('part', button.dataset.part);
+  }
+
+  const controller = new AbortController();
+  const abortDownload = () => controller.abort();
+  $(dialog).one('hide.bs.modal', abortDownload);
+  controls.forEach(control => { control.disabled = true; });
+  errorMessage.hidden = true;
+  progress.hidden = false;
+  status.textContent = 'Generating PDF…';
+  try {
+    const response = await fetch('api/export_translation?' + params, {signal: controller.signal});
+    const contentType = response.headers.get('Content-Type') || '';
+    if (!response.ok || !contentType.startsWith('application/pdf')) {
+      const message = contentType.startsWith('text/plain') ? await response.text() : '';
+      throw new Error(message || 'The server could not download this translation.');
+    }
+    status.textContent = 'Receiving PDF…';
+    const attachment = response.headers.get('Content-Disposition') || '';
+    const filename = attachment.match(/filename="([^"]+)"/);
+    const blob = await response.blob();
+    if (controller.signal.aborted) {
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename ? filename[1] : 'translation.pdf';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const completed = new Set((button.dataset.completed || '').split(' ').filter(Boolean));
+    completed.add(choice.key);
+    button.dataset.completed = Array.from(completed).join(' ');
+    refresh_translation_export_controls(dialog);
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      errorMessage.textContent = error.message;
+      errorMessage.hidden = false;
+    }
+  } finally {
+    $(dialog).off('hide.bs.modal', abortDownload);
+    progress.hidden = true;
+    status.textContent = '';
+    controls.forEach(control => { control.disabled = false; });
+  }
+}
 
 function reload_selector(slot, newid){
   var location = window.location.search;
@@ -3404,7 +3539,8 @@ function show_dialog(dialog_name, options){
      $.ajax({
      type : "GET",
      dataType : "html",  
-     url : "api/dialogs_dispatcher?name="+dialog_name+"&options="+opt,
+     url : "api/dialogs_dispatcher",
+     data : {name: dialog_name, options: opt},
      success : function(resp){
      $('#remoteDialog').html(resp);
      $('#'+dialog_name).modal('show');

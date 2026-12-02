@@ -28,8 +28,8 @@ let $created := if ($method = 'POST' and $owner and $subject = $user and
 let $work := ($published, $created)[1]
 let $base := replace(request:get-url(), '\?.*$', '')
 let $url := replace($base, 'modules/orcid-works\.xql$', 'orcid-work.html') ||
-            '?contributor=' || encode-for-uri($subject) || '&month=' || $month || '&type=' || $type
-let $bib-url := 'orcid-works.xql?contributor=' || encode-for-uri($subject) || '&month=' || $month || '&type=' || $type || '&format=bib'
+            '?contributor=' || encode-for-uri($subject) || '&amp;month=' || $month || '&amp;type=' || $type
+let $bib-url := 'orcid-works.xql?contributor=' || encode-for-uri($subject) || '&amp;month=' || $month || '&amp;type=' || $type || '&amp;format=bib'
 return
 if ($format = 'bib' and exists($work)) then (
   response:set-header('Content-Type', 'application/x-bibtex; charset=UTF-8'),

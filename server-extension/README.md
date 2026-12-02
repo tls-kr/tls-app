@@ -50,6 +50,11 @@ review those APIs before an eXist-db upgrade.
    - `TLS_ORCID_CLIENT_SECRET`: matching client secret.
    - `TLS_ORCID_REDIRECT_URI`: exact registered callback URI, such as
      `http://localhost:8088/exist/apps/tls-app/orcid/callback` for sandbox.
+     When production maps `/exist/apps/tls-app/` to the site root, use
+     `https://hxwd.org/orcid/callback`. Register that exact short URI in the
+     production ORCID client's redirect URIs before changing this setting.
+     The filter uses the same URI for authorization and token exchange, and
+     sends users back to the corresponding short or long site URL afterward.
    - `TLS_ORCID_ENV=sandbox` for sandbox; omit for production.
    - `TLS_ORCID_LINKS_PATH`: writable private path outside the app package,
      such as `/data/tls-exist/orcid-links.properties`. Back up this file.

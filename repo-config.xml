@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <meta xmlns="http://exist-db.org/xquery/repo">
     <!-- 
         Application configuration file for the TLS application. 
@@ -24,6 +23,8 @@
         <text-root>tls-texts</text-root>
         <!-- Base URI for identifiers in app data -->
         <base_uri>http://hxwd.org</base_uri>
+        <!-- PDF export uses these standalone fonts, readable by the eXist service. -->
+        <export-pdf latin="file:///usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf" han-a="file:///home/chris/.fonts/HanaMinA.ttf" han-b="file:///home/chris/.fonts/HanaMinB.ttf"/>
         <!-- 
             Path to ODD file. Can be used in XSLT or XQuery transformations for controlled values. 
             Path to ODD file from app-root, or as an absolute path. 

@@ -83,9 +83,9 @@ return
 
 </p>
         <div class="col-md-12">
-          {if ($oid) then <p>ORCID: {$oid}<br/><a href="modules/orcid-works.xql">Publish monthly research outputs and download BibTeX for ORCID</a><br/> {(:lus:orcid-unlink-form($model) :)}</p> else
+          {if ($oid) then <p>ORCID: {$oid}<br/><a href="modules/orcid-works.xql">Publish monthly research outputs and download BibTeX for ORCID</a><br/> {lus:orcid-unlink-form($model)}</p> else 
           <p>Connect your ORCID ID to sign in to this TLS account with ORCID and publish research outputs.<br/><a class="btn btn-outline-primary" href="modules/orcid-connect.xql">Connect ORCID</a></p>}
-          <p></p>
+          <p></p>        
         </div>
 
 </div>
