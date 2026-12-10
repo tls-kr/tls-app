@@ -17,6 +17,7 @@ import module namespace lmd="http://hxwd.org/lib/metadata" at "metadata.xqm";
 import module namespace lu="http://hxwd.org/lib/utils" at "utils.xqm";
 (:import module namespace lrh="http://hxwd.org/lib/render-html" at "render-html.xqm";:)
 import module namespace lsi="http://hxwd.org/special-interest" at "special-interest.xqm";
+import module namespace orcid="http://hxwd.org/orcid" at "../orcid-link.xql";
 
 
 import module namespace templates="http://exist-db.org/xquery/templates" ;
@@ -45,20 +46,47 @@ let $user := sm:id()//sm:real/sm:username/text()
 , $settings := lus:get-settings()
 , $px := sm:get-account-metadata($user, xs:anyURI("http://axschema.org/namePerson"))
 return
-map{'user' : $user,
-    'settings': $settings,
-    'px' : $px}
+if ($user != 'guest') then
+    (
+        if (request:get-attribute('xquery.password')) then
+            if (xmldb:login('/db', string($user),
+                            string(request:get-attribute('xquery.password')), true())) then ()
+            else error(xs:QName('lus:LOGIN'), 'Could not establish TLS session')
+        else (),
+        session:create(),
+        let $saved := string(session:get-attribute('tls.orcid.unlink-token'))
+        let $token := if (matches($saved, '^[0-9a-f-]{36}$')) then $saved else util:uuid()
+        return (
+            session:set-attribute('tls.orcid.unlink-token', $token),
+            map{'user' : $user, 'settings': $settings, 'px' : $px, 'orcid-token': $token}
+        )
+    )
+else map{'user' : $user, 'settings': $settings, 'px' : $px}
+};
+
+declare function lus:orcid-unlink-form($model as map(*)) {
+    <form action="orcid/unlink" method="post" class="mt-2">
+        <input type="hidden" name="csrf" value="{$model?orcid-token}"/>
+        <button class="btn btn-outline-secondary" type="submit">Disconnect ORCID</button>
+    </form>
 };
 
 declare function lus:user-name($node as node()*, $model as map(*)){ $model?px };
 
 
 declare %templates:wrap function lus:settings($node as node()*, $model as map(*)) {
+let $oid := orcid:current-id()
+return
 <div>
 <h2>Customizable settings for {$model?px}</h2>
 <p>
- 
+
 </p>
+        <div class="col-md-12">
+          {if ($oid) then <p>ORCID: {$oid}<br/><a href="modules/orcid-works.xql">Publish monthly research outputs and download BibTeX for ORCID</a><br/> {lus:orcid-unlink-form($model)}</p> else 
+          <p>Connect your ORCID ID to sign in to this TLS account with ORCID and publish research outputs.<br/><a class="btn btn-outline-primary" href="modules/orcid-connect.xql">Connect ORCID</a></p>}
+          <p></p>        
+        </div>
 
 </div>
 };

@@ -279,7 +279,7 @@ function app:browse($node as node()*, $model as map(*), $type as xs:string?, $fi
         <a id="{$id}-abbr" onclick="show_use_of('{$type}', '{$id}')">{$n}</a>)
     }</td>
     <td><p id="{$id}-{if ($type = 'sem-feat') then 'sm' else if ($type = 'syn-func') then 'sf' else 'rd'}" class="sf" contenteditable="{$edit}">
-    {string-join($def/text(), '&#13;&#13;')}&#160;</p>{$br}</td>
+    {string-join($def, '&#13;&#13;')}&#160;</p>{$br}</td>
     <td><ul id="{$id}-resp"/><p class="altlabels" style="display:block">{string-join($al, ', ')}</p></td>
     </tr>)
     }</tbody></table></div>
@@ -479,7 +479,7 @@ return
 (: 2023-05-12 - now using search.html?query=&search-type=12 , this will be phased out.  :) 
 declare function app:textlist(){
 (: this is also quite expensive, need to cache... :)
-    let $titles := map:merge(for $t in collection(concat($config:tls-texts-root, '/tls'))//tei:titleStmt/tei:title
+    let $titles := map:merge(for $t in collection(concat($config:tls-texts-root, '/tls'))//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")]
             let $textid := data($t/ancestor::tei:TEI/@xml:id)
             return map:entry($textid, $t/text()))
     let $fv := function($k, $v){$v}
@@ -575,7 +575,7 @@ declare function app:textlist(){
     return    
     <div class="tab-pane" id="{$b}" role="tabpanel">
     <ul>{
-    for $title in collection($coll)//tei:titleStmt/tei:title
+    for $title in collection($coll)//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")]
      let $textid := data($title/ancestor::tei:TEI/@xml:id)
      where string-length(string-join($title/text(), '')) > 0
     return
@@ -1612,6 +1612,7 @@ function app:dialogs($node as node()*, $model as map(*))
                             </div>
                         </div>
                         <div class="modal-footer" id="login-footer">
+                            <a class="btn btn-outline-secondary" href="orcid/start">Sign in with ORCID</a>
                             <button id="send-mail-button" name="send-mail-button" style="display: none;" class="btn btn-primary" onclick="sendLoginMail()" >Send mail</button>
                             <button name="login-button" class="btn btn-primary" onclick="dologin()">Login</button>
                         </div>

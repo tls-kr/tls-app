@@ -92,8 +92,34 @@ let $user := sm:id()//sm:real/sm:username/text()
 let $tru := collection($config:tls-user-root|| $user || "/translations")/tei:TEI[@xml:id=$trid]
 , $trc := collection($config:tls-translation-root)//tei:TEI[@xml:id=$trid]
 , $rn := collection($config:tls-data-root||"/notes/research")//tei:TEI[@xml:id=$trid]
+(: 2026-12-08 - a finished AI translation can share its xml:id with a leftover
+   request stub in /queue (the stub is not removed when the result is stored in
+   /ai). Callers that take the first hit, e.g. the PDF export (lxp:selection),
+   would then select the empty stub and export without any translation.
+   List documents that carry translated segments before empty placeholders. :)
+, $trc := ($trc[tei:text/tei:body//tei:seg[@corresp]], $trc[not(tei:text/tei:body//tei:seg[@corresp])])
 , $trfile := if ($tru) then $tru else if ($trc) then $trc else $rn
 return $trfile
+};
+
+declare function ltr:is-export-translation($translation as item()?) as xs:boolean {
+    if ($translation instance of element(tei:TEI)) then
+        $translation/@type = "transl" or
+        (not($translation/@type) and
+         exists($translation/tei:teiHeader/tei:fileDesc/tei:titleStmt/tei:editor[@role = "translator"]))
+    else false()
+};
+
+declare function ltr:export-allowed($translation as item()?) as xs:boolean {
+    if (not(lu:can-create-translation-file()) or not(ltr:is-export-translation($translation))) then false()
+    else
+        let $user := string(sm:id()//sm:real/sm:username)
+        let $uri := document-uri(root($translation))
+        return exists($uri) and sm:has-access($uri, "r") and
+            (lmd:get-metadata($translation, "status") = ("1", "2") or
+             (starts-with(util:collection-name($translation) || "/",
+                          $config:tls-user-root || $user || "/translations/") and
+              lpm:is-owner($translation)))
 };
 
 declare function ltr:delete-translation($map as map(*)){
@@ -530,11 +556,13 @@ let $keys := for $k in map:keys($tr)
         <a class="dropdown-item" id="sel{$slot}-{$i}" onclick="get_tr_for_page('{$slot}', '{$k}')" href="#">{$label}</a>
         }
         {if (lu:can-create-translation-file()) then
-        (<a class="dropdown-item" onclick="new_translation('{$slot}')" href="#"> <button class="btn btn-warning" type="button">New translation / comments</button></a>,
-        <a class="dropdown-item" onclick="show_dialog('new-ai-trans-dialog', {{'textid': '{$textid}', 'slot': '{$slot}'}})" href="#"> <button class="btn btn-warning" type="button">Request new AI translation</button></a>
-        )
+        <a class="dropdown-item" onclick="new_translation('{$slot}')" href="#"> <button class="btn btn-warning" type="button">New translation / comments</button></a>
          else ()
         }
+        {if (ltr:export-allowed($tr($trid)[1]) and exists(lu:get-doc($textid))) then
+            <button class="dropdown-item" type="button" data-textid="{$textid}" data-trid="{$trid}"
+                onclick="open_translation_export(this)">Export translation</button>
+         else ()}
         {if (count($keys) = 0) then 
          if (count(map:keys($tr)) > 0) then  
         <a class="dropdown-item disabled" id="sel-no-trans" href="#">No other translation available</a>

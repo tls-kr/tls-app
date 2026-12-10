@@ -134,6 +134,21 @@ declare function ltp:prepare-chunk($chunk as node()*, $map as map(*)){
       , $textid := data($chunk/div/info/@textid)
       , $visit := lvs:record-visit-remote(data($tseg/@xml:id), string-join($tseg/text(), ''))
       , $tr := ltr:get-translations($textid)
+      , $facs-editions :=
+          if (normalize-space($facs) != "") then
+            distinct-values((
+              tokenize(normalize-space($pb/@eds), "\s+"),
+              string($pb/@ed)
+            ))[. != ""]
+          else ()
+      , $menu := map:merge((
+          $tr,
+          for $edition in $facs-editions
+          return map:entry(
+            "facs_" || $edition,
+            ("dummy", $edition, string($tseg/@xml:id))
+          )
+        ))
       , $slot1-id := lrh:get-content-id($textid, 'slot1', $tr)
       , $slot2-id := lrh:get-content-id($textid, 'slot2', $tr)
       , $atypes :=
@@ -179,7 +194,7 @@ declare function ltp:prepare-chunk($chunk as node()*, $map as map(*)){
         return
         <div class="col-sm-4" id="top-slot{$i}"><!-- tr -->
         {if ($show-transl) then
-          ltr:render-translation-submenu($textid, 'slot'||$i, if ($i = 1) then $slot1-id else $slot2-id, $tr)
+          ltr:render-translation-submenu($textid, 'slot'||$i, if ($i = 1) then $slot1-id else $slot2-id, $menu)
         else ()}
         </div>
         }

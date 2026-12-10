@@ -1,6 +1,7 @@
-xquery version "3.0";
+xquery version "3.1";
 import module namespace login="http://exist-db.org/xquery/login" at "resource:org/exist/xquery/modules/persistentlogin/login.xql";
 import module namespace config="http://hxwd.org/config" at "modules/config.xqm";
+import module namespace cat="http://hxwd.org/lib/text-catalog" at "modules/lib/text-catalog.xqm";
 declare namespace json="http://www.json.org";
 
 declare variable $exist:path external;
@@ -75,7 +76,17 @@ util:log("debug", map {
     "$local:isget": $local:isget
 }),
 
-if ($blockedUserAgent) then 
+if (matches($exist:path, "^/api/dts(/|$)")) then (
+    request:set-attribute("hxwd.dts.url", replace(request:get-url(), "\?.*$", "")),
+    request:set-attribute("hxwd.dts.endpoint",
+        if (matches($exist:path, "^/api/dts/?$")) then "entry"
+        else replace(substring-after($exist:path, "/api/dts/"), "/$", "")),
+    <dispatch xmlns="http://exist.sourceforge.net/NS/exist">
+        <forward url="{$exist:controller}/modules/dts.xql"/>
+        <cache-control cache="no"/>
+    </dispatch>
+)
+else if ($blockedUserAgent) then
             (response:set-status-code(401),
             <status>User blocked</status>)
 
@@ -140,18 +151,32 @@ else if ($exist:resource = "login") then (
 else if (ends-with($exist:resource, ".html")) then (
     if (matches($exist:resource, "sgn-verify")) then () else
     login:set-user($config:login-domain, (), false()),
-    (: the html page is run through view.xql to expand templates :)
-    <dispatch xmlns="http://exist.sourceforge.net/NS/exist">
-        <view>
-            <forward url="{$exist:controller}/modules/view.xql">
-                <set-header name="Last-Modified" value="{current-dateTime()}"/>
-            </forward>
-        </view>
-		<error-handler>
-			<forward url="{$exist:controller}/error-page.html" method="get"/>
-			<forward url="{$exist:controller}/modules/view.xql"/>
-		</error-handler>
-    </dispatch>
+    let $shortcut :=
+        if ($exist:path = "/search.html" and $local:isget and
+            request:get-parameter("search-type", "1") = ("1", "5", "7")) then
+            cat:shortcut(request:get-parameter("query", ""))
+        else ()
+    let $matches := $shortcut?matches?*
+    return
+        if (count($matches) = 1 and $matches?location) then
+            <dispatch xmlns="http://exist.sourceforge.net/NS/exist">
+                <redirect url="{cat:reader-link($matches?location)}"/>
+            </dispatch>
+        else (
+            if (exists($shortcut)) then request:set-attribute("hxwd.search.shortcut", $shortcut) else (),
+            (: Expand HTML page templates. :)
+            <dispatch xmlns="http://exist.sourceforge.net/NS/exist">
+                <view>
+                    <forward url="{$exist:controller}/modules/view.xql">
+                        <set-header name="Last-Modified" value="{current-dateTime()}"/>
+                    </forward>
+                </view>
+                <error-handler>
+                    <forward url="{$exist:controller}/error-page.html" method="get"/>
+                    <forward url="{$exist:controller}/modules/view.xql"/>
+                </error-handler>
+            </dispatch>
+        )
 )
 (: Resource paths starting with $app-root are resolved relative to app :)
 else if (contains($exist:path, "/$app-root/")) then

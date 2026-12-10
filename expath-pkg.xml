@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://expath.org/ns/pkg" name="http://hxwd.org/apps/tls-app" abbrev="tls-app" version="0.7.4" spec="1.0">
     <title>TLS - 漢學文典</title>
     <dependency processor="http://exist-db.org" semver-min="5.0.0"/>

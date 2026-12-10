@@ -39,8 +39,8 @@ declare function lmd:get-metadata($hit , $field as xs:string){
             case "textid" return if ($hit/@textid) then ($hit/@textid) else $hit/ancestor-or-self::tei:TEI/@xml:id
             case "title" return 
                 let $t := string-join((
-                    $header//tei:msDesc/tei:head, $header//tei:titleStmt/tei:title[@type = 'main'],
-                    $header//tei:titleStmt/tei:title
+                    $header//tei:msDesc/tei:head, $header//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")][@type = 'main'],
+                    $header//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")]
                 ), " - ") => normalize-space()
                 return
                 if ($t) then $t else ()

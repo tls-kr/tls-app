@@ -9,3 +9,10 @@ reports/playwright/
 test-results/
 playwright-report/
 test/playwright/.auth/
+ai-config.xml
+controller.xql.old
+dosync.sh
+hxwdsync.sh
+api/test.xq
+test-tests.xq
+resources/css/style%20(mbp4-ubuntu's%20conflicted%20copy%202019-02-19).css

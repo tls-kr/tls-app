@@ -20,12 +20,17 @@ import module namespace ltp="http://hxwd.org/lib/textpanel" at "lib/textpanel.xq
 import module namespace lrh="http://hxwd.org/lib/render-html" at "lib/render-html.xqm";
 import module namespace lpm="http://hxwd.org/lib/permissions" at "lib/permissions.xqm";
 import module namespace lsi="http://hxwd.org/special-interest" at "lib/special-interest.xqm";
+import module namespace ltc="http://hxwd.org/lib/toc" at "lib/toc.xqm";
 
 import module namespace remote="http://hxwd.org/remote" at "lib/remote.xqm";
 
+import module namespace lxp="http://hxwd.org/lib/export" at "lib/export.xqm";
+import module namespace lmd="http://hxwd.org/lib/metadata" at "lib/metadata.xqm";
+
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
-declare namespace tls="http://hxwd.org/ns/1.0";
+declare namespace tls= "http://hxwd.org/ns/1.0";
 declare namespace tx = "http://exist-db.org/tls";
+declare namespace toc= "http://hxwd.org/ns/toc/1.0";
 
 declare variable $dialogs:lmap := map{
 "concept" : "Concepts",
@@ -68,7 +73,7 @@ declare function dialogs:modal-frame($name, $map){
             {$map?body}
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">{($map?close-label, "Cancel")[1]}</button>
                 {$map?buttons}
            </div>
          </div>
@@ -197,6 +202,74 @@ return
       })           
 };
 
+(:~ 
+
+the dialog receives the slot and the textid as options :)
+declare function local:export-trans-dialog($name, $options){
+    let $textid := string($options?textid)
+    let $trid := string($options?trid)
+    return try {
+        let $selection := lxp:selection($textid, $trid)
+        let $body := $selection?source/tei:text/tei:body
+        let $limit := lxp:segment-limit()
+        let $layout := lxp:parts($body//tei:seg[@xml:id], $limit)
+        let $parts := count($layout)
+        return dialogs:modal-frame($name, map {
+            "title": "Export translation",
+            "close-label": "Close",
+            "subtitle": (lmd:get-metadata($selection?source, "title"), $textid)[1],
+            "dsize": "modal-lg",
+            "body": (
+                <div class="row">
+                    <div class="col-md-5 form-group">
+                        <label for="select-scope">Section</label>
+                        <select id="select-scope" class="form-control">
+                            <option value="all">{
+                                if ($parts gt 1) then "The whole text (" || $parts || " parts)" else "The whole text"
+                            }</option>
+                            <option value="page">This page only</option>
+                            {for $entry in lxp:sections($body)
+                             return <option value="{$entry/@first-seg}:{$entry/@level}">{
+                                 string-join(for $i in 2 to xs:integer($entry/@level) return "　") || $entry/@title
+                             }</option>}
+                        </select>
+                    </div>
+                    {lrh:form-control-checkbox(map {
+                        "id": "include-source", "label": "Include Chinese text", "col": "col-md-3", "checked": true()
+                    })}
+                    {lrh:form-control-checkbox(map {
+                        "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
+                    })}
+                </div>,
+                (if ($parts gt 1) then
+                    <div data-export-parts="" class="mt-2 mb-3">
+                        <p class="mb-2">Download each part as a separate PDF.</p>
+                        <div class="d-flex flex-wrap">{
+                            for $part at $n in $layout
+                            return <button type="button" class="btn btn-primary mr-2 mb-2" data-export-download=""
+                                data-part="{$n}" onclick="download_translation_pdf(this)">{
+                                    string-join(("Download part " || $n || " of " || $parts, lxp:juan-label($part)), " · ")
+                                }</button>
+                        }</div>
+                    </div>
+                 else ()),
+                <div data-export-progress="" hidden="hidden">
+                    <progress class="w-100" aria-label="PDF export progress"/>
+                    <p class="mb-0" data-export-status="" role="status"/>
+                </div>,
+                <p class="text-danger mb-0" data-export-error="" role="alert" hidden="hidden"/>
+            ),
+            "buttons": <button type="button" class="btn btn-primary" data-export-download="" data-export-single=""
+                onclick="download_translation_pdf(this)">Download PDF</button>
+        })
+    } catch lxp:invalid | lxp:missing | lxp:forbidden {
+        dialogs:modal-frame($name, map {
+            "title": "Export translation",
+            "close-label": "Close",
+            "body": <p role="alert">{$err:description}</p>
+        })
+    }
+};
 
 (:~ 
 Displays the dialog with information about the translation
@@ -339,6 +412,7 @@ return switch($para?name)
                case "search-settings" return local:search-settings($para?name, $options)
                case "external-resource" return local:external-resource($para?name, $options)
                case "new-ai-trans-dialog" return local:new-ai-trans-dialog($para?name, $options)
+               case "export-trans-dialog" return local:export-trans-dialog($para?name, $options)
                default return "Dialog not registered!"
 };
 

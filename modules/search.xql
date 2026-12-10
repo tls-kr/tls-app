@@ -9,6 +9,8 @@ xquery version "3.1";
 
 module namespace src="http://hxwd.org/search";
 
+import module namespace cat="http://hxwd.org/lib/text-catalog" at "lib/text-catalog.xqm";
+
 import module namespace templates="http://exist-db.org/xquery/templates" ;
 import module namespace config="http://hxwd.org/config" at "config.xqm";
 (:import module namespace krx="http://hxwd.org/krx-utils" at "krx-utils.xql";:)
@@ -209,6 +211,28 @@ function src:query($node as node()*, $model as map(*), $query as xs:string?, $mo
     map{"hits" : if ($search-type = $src:ngtype) then $hits?hits else $hits, "totalhits": if ($search-type = $src:ngtype) then $hits?all-hits else (), "query" : $query, "mode" : $mode, "search-type" : $search-type, "textid" : $textid, "resno" : 50, "cat" : $cat, "s-time": $s-time}
 };
 
+declare function src:shortcut-results($node as node(), $model as map(*)) as element()? {
+    let $shortcut := request:get-attribute("hxwd.search.shortcut")
+    let $matches := $shortcut?matches?*
+    where exists($matches)
+    return
+        <div class="alert alert-info">
+            <p>{
+                if (count($matches) gt 1) then "Choose a text or passage for this shortcut."
+                else "Passage " || $shortcut?ref || " was not found. You can open the text below."
+            }</p>
+            <ul>{
+                for $match in $matches
+                return <li>
+                    <a href="{cat:reader-link(($match?location, $match?id)[1])}">{
+                        $match?title || " (" || $match?id || ")" ||
+                        (if ($match?passage) then " — " || $match?passage else "")
+                    }</a>
+                </li>
+            }</ul>
+        </div>
+};
+
 declare function src:do-query($queryStr as xs:string?, $mode as xs:string?)
 {
     let $dataroot := ($config:tls-data-root, $config:tls-texts-root, $config:tls-user-root, $config:tls-translation-root),
@@ -403,7 +427,7 @@ declare function src:ngram-query($queryStr as xs:string?, $mode as xs:string?, $
 
 declare function src:title-query($query, $mode){
 let $dataroot := ($config:tls-texts-root, $config:tls-user-root)
-for $t in collection($dataroot)//tei:titleStmt/tei:title[contains(., $query)]
+for $t in collection($dataroot)//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")][contains(., $query)]
 return $t
 };
 
@@ -556,8 +580,8 @@ declare function src:facets-get-metadata($hit, $field){
             case "textid" return $header/parent::tei:TEI/@xml:id
             case "title" return 
                 string-join((
-                    $header//tei:msDesc/tei:head, $header//tei:titleStmt/tei:title[@type = 'main'],
-                    $header//tei:titleStmt/tei:title
+                    $header//tei:msDesc/tei:head, $header//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")][@type = 'main'],
+                    $header//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")]
                 ), " - ")
             case "kr-categories"
             case "tls-internal"
@@ -1217,7 +1241,7 @@ declare function src:show-tab-results($map as map(*)){
     </p><ul>{
     for $h in $map?hits
     let $loc := $h/ancestor::tei:TEI/@xml:id
-    , $tit := $h/ancestor::tei:TEI//tei:titleStmt/tei:title/text()
+    , $tit := $h/ancestor::tei:TEI//tei:titleStmt/tei:title[not(@subtype = "tls-shortcut")]/text()
     , $hcnt := count($h)
     group by $loc
     order by sum($hcnt) descending

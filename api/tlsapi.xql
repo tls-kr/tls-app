@@ -27,7 +27,7 @@ import module namespace lmd="http://hxwd.org/lib/metadata" at "../modules/lib/me
 import module namespace ltr="http://hxwd.org/lib/translation" at "../modules/lib/translation.xqm";
 import module namespace lu="http://hxwd.org/lib/utils" at "../modules/lib/utils.xqm";
 import module namespace lrh="http://hxwd.org/lib/render-html" at "../modules/lib/render-html.xqm";
-import module namespace lv="http://hxwd.org/lib/vault" at "vault.xqm";
+import module namespace lv="http://hxwd.org/lib/vault" at "../modules/lib/vault.xqm";
 import module namespace lpm="http://hxwd.org/lib/permissions" at "../modules/lib/permissions.xqm";
 import module namespace ltp="http://hxwd.org/lib/textpanel" at "../modules/lib/textpanel.xqm";
 import module namespace lsf="http://hxwd.org/lib/syn-func" at "../modules/lib/syn-func.xqm";
@@ -44,9 +44,9 @@ declare namespace mods="http://www.loc.gov/mods/v3";
 declare namespace fn="http://www.w3.org/2005/xpath-functions";
 
 (:~
-Data for the callback function used for autocompletion
- @param $type is the type, which directly translates to the division type of the data
- @param $term is the term for which we look for autocomplete possibilities 
+ : Data for the callback function used for autocompletion
+ : @param $type is the type, which directly translates to the division type of the data
+ : @param $term is the term for which we look for autocomplete possibilities 
 :)
 declare function tlsapi:autocomplete($type as xs:string, $term as xs:string){
 let $callback := request:get-parameter("callback", "xx")
@@ -69,8 +69,8 @@ concat($callback, "([", string-join($payload, ","), "]);")
 };
 
 (:~
- assemble a new attribution out of the information given.
- called from the save-swl-* functions.
+ : assemble a new attribution out of the information given.
+ : called from the save-swl-* functions.
 :)
 
 declare function tlsapi:make-attribution($line-id as xs:string, $line as xs:string, $sense-id as xs:string, 
@@ -647,10 +647,10 @@ else
 };
 
 (:~
- Increase rating of a syntactic word location.  We return the line-id, so that we can display the updated attributions.
- params: type = type of thing to rate (eg swl), uid = uid of thing
- @score is the community approval of the correctness of this attribution
- @rating is the importance as a paradigmatic example
+: Increase rating of a syntactic word location.  We return the line-id, so that we can display the updated attributions.
+: params: type = type of thing to rate (eg swl), uid = uid of thing
+: @score is the community approval of the correctness of this attribution
+: @rating is the importance as a paradigmatic example
 :)
 declare function tlsapi:incr-rating($map as map(*)) {
 let  $user := sm:id()//sm:real/sm:username/text()
@@ -677,7 +677,7 @@ if ($map?type eq 'swl') then
 };
 
 (:~
- Delete a syntactic word location.  We return the line-id, so that we can display the updated attributions.
+: Delete a syntactic word location.  We return the line-id, so that we can display the updated attributions.
 :)
 declare function tlsapi:delete-swl($type as xs:string, $uid as xs:string) {
 if ($type eq 'swl') then 
@@ -1329,43 +1329,54 @@ return data($seg/@xml:id)
  
  
 declare function local:pblink($slot, $ed, $node, $marker){
-let $segid := if ($marker = '&lt;') then data(reverse($node/preceding::tei:seg|$node/ancestor-or-self::tei:seg)[1]/@xml:id) 
-  else data(($node/following::tei:seg)[1]/@xml:id)
+let $text := $node/ancestor::tei:TEI[1]
+let $segid := ($node/ancestor::tei:seg[1],
+               $node/following::tei:seg[ancestor::tei:TEI[1] is $text][1])[1]/@xml:id
 return
+if ($segid) then
 <li class="page-item"><small><a class="page-link" onclick="get_facs_for_page('{$slot}', '{$config:tls-facs-root || $config:ed-img-map?($ed) || $node/@facs}', '{$ed}', '{$segid}')">{$marker}</a></small></li>
+else ()
 };
 
 declare function tlsapi:get-facs-for-page($map as map(*)){
- let $seg := collection($config:tls-texts-root)//tei:seg[@xml:id=$map?segid]
+ let $seg := (collection($config:tls-texts-root)//tei:seg[@xml:id=$map?segid])[1]
  return if (not($seg)) then (remote:get-facs-for-page($map)) else
  let $slot := $map?slot
- ,$textid := tokenize($map?segid, "_")[1]
  ,$ed := $map?pbed
- ,$pb := ($seg//tei:pb[@ed=$ed] | ($seg/preceding::tei:pb[@ed=$ed])[last()])[1]
-(: ,$fac := $pb/@facs:)
- ,$img := $config:tls-facs-root || $config:ed-img-map?($ed) || $pb/@facs
- , $p1 := reverse($pb/preceding::tei:pb[@ed=$ed])[6]
- return 
+ ,$text := $seg/ancestor::tei:TEI[1]
+ ,$pb := (
+   ($seg//tei:pb[@ed = $ed][normalize-space(@facs)])[1],
+   $seg/preceding::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][1],
+   $seg/following::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][1]
+ )[1]
+ return
+ if (empty($pb)) then
+   <div class="alert alert-warning" role="alert">No facsimile page available for this edition.</div>
+ else 
+ let $img := $config:tls-facs-root || $config:ed-img-map?($ed) || $pb/@facs
+ ,$previous := reverse($pb/preceding::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][position() le 6])
+ ,$next := $pb/following::tei:pb[@ed = $ed][normalize-space(@facs)][ancestor::tei:TEI[1] is $text][position() le 6]
+ return
  <div id="viewer-wrap-{$slot}" class="card ann-dialog" style="top: 50px; left: {$map?left}px; width: {$map?width}px; height: 50px;">
  <button type="button" class="close" onclick="hide_form('viewer-wrap-{$slot}')" aria-label="Close" title="Close"><img class="icon" src="resources/icons/open-iconic-master/svg/circle-x.svg"/></button>
     <span>{$config:wits?(data($ed))}</span><span type="button" onclick="move_to_page('{$slot}')" aria-label="GoTo" title="Go to displayed page"><img class="icon" src="resources/icons/open-iconic-master/svg/arrow-circle-bottom.svg"/></span>
     <span id="current-page-{$slot}" style="display:None">{'pb_' || $ed || '_' || data($pb/@n)}</span>
     <ul class="pagination">
-    {local:pblink($slot, $ed, $p1, '&lt;')}    
-    {for $c in reverse(reverse(($pb/preceding::tei:pb[@ed=$ed]))[position()< 6])
+    {local:pblink($slot, $ed, $previous[6], '&lt;')}
+    {for $c in reverse(subsequence($previous, 1, 5))
     let $n := tokenize(data($c/@n), '-')[last()]
     , $cimg := $config:tls-facs-root || $config:ed-img-map?($ed) || $c/@facs
     return
     <li class="page-item"><small><a id="pb_{$ed}_{data($c/@n)}" class="page-link" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($c/@n)}', {{type : 'image', url : '{$cimg}'}})">{$n}</a></small></li>
     }    
     <li class="page-item"><small><a  id="pb_{$ed}_{data($pb/@n)}" class="page-link font-weight-bold" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($pb/@n)}', {{type : 'image', url : '{$img}'}})">{tokenize(data($pb/@n), '-')[last()]}</a></small></li>
-    {for $c in ($pb/following::tei:pb[@ed=$ed])[position()< 6]
+    {for $c in subsequence($next, 1, 5)
     let $n := tokenize(data($c/@n), '-')[last()]
     , $cimg := $config:tls-facs-root || $config:ed-img-map?($ed) || $c/@facs
     return
     <li class="page-item"><small><a id="pb_{$ed}_{data($c/@n)}" class="page-link" onclick="set_new_tileSources('{$slot}', 'pb_{$ed}_{data($c/@n)}', {{type : 'image', url : '{$cimg}'}})">{$n}</a></small></li>
     }
-    {local:pblink($slot, $ed, $p1, '&gt;')}
+    {local:pblink($slot, $ed, $next[6], '&gt;')}
     </ul>
 
  <div id="viewer{$slot}" class="card ann-dialog overflow-auto" style="top: 100px; left: {$map?left}px; width: {$map?width}px; height: {$map?height}px;">  
@@ -1931,6 +1942,7 @@ let  $seg := collection($config:tls-texts-root)//tei:seg[@xml:id=$map?line_id]
 , $new-seg :=  $map?body
 , $res := string-join(for $r at $pos in tokenize($new-seg, '\$') return $r || "$" || $pos || "$", '')
 , $str := analyze-string ($res, $config:seg-split-tokens)
+, $audit := <change xmlns="http://www.tei-c.org/ns/1.0" type="text-edit" who="#{sm:id()//sm:real/sm:username/text()}" when="{current-dateTime()}" target="#{$map?line_id}">{normalize-space($new-seg)}</change>
 return
 if (not($txtid and lpm:has-edit-permission($txtid))) then "Error: You do not have permission to update edit this text."
 else if (not(tlslib:check-edited-seg-valid($new-seg, $seg))) then "Error: Text integrity check failed. Can not save edited text."
@@ -1949,7 +1961,7 @@ else
     if ($map?action = "no_split") then 
         let $tx := tlslib:reinsert-nodes-after-edit($res, $seg-with-new-type)
         , $segs := <seg xmlns="http://www.tei-c.org/ns/1.0" xml:id="{$map?line_id}" type="{$map?type}">{$tx}</seg>
-        return update replace $seg with $segs
+        return (update replace $seg with $segs, update insert $audit into lv:get-crypt-file('text-edits')//tei:p[last()])
     else 
         let $segs := for $m at $pos in $str//fn:non-match
             let $nm := $m/following-sibling::fn:*[1]
@@ -1969,6 +1981,7 @@ else
                 , update replace $seg-with-new-type with $segs[1])
         else
             update replace $seg-with-new-type with $segs
+        , update insert $audit into lv:get-crypt-file('text-edits')//tei:p[last()]
         , $segs[last()]/@xml:id)
 };
 
