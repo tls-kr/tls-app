@@ -1003,29 +1003,67 @@ else ()
 
 
 declare function tlslib:merge-sw-word($map as map(*)){
-let $sw := collection($config:tls-data-word-root)//tei:*[@xml:id=$map?wid]
-, $target := collection($config:tls-data-word-root)//tei:*[@xml:id=$map?target]
-, $user := sm:id()//sm:real/sm:username/text()
-, $swcount-update := lw:update-sense-id-ann-count($map?target, $sw/@n) 
-, $r :=
-for $s in collection($config:tls-data-root||"/notes")//tei:sense[@corresp="#" || $map?wid] 
- let $newsense := 
- <sense xmlns="http://www.tei-c.org/ns/1.0" corresp="#{$target/@xml:id}">
- {$target//tei:gramGrp, $target//tei:def}
- </sense>
- , $md := <respStmt xmlns="http://www.tei-c.org/ns/1.0" created="{current-dateTime()}" resp="#{$user}">
- <resp>changed SW</resp>
- <name>{$user}</name>
- </respStmt>
- , $ann := $s/ancestor::tls:ann
- return 
- if ($target) then
-   (
-   update replace $ann//tei:sense with $newsense,
-   update insert $md into $ann//tls:metadata
-   )
- else ()
-return "OK"
+    let $words := collection($config:tls-data-word-root)
+    let $source := $words//tei:sense[@xml:id = $map?wid]
+    let $target := $words//tei:sense[@xml:id = $map?target]
+    let $concept := lw:concept-for-sense($target)
+    return
+        if (count($source) != 1 or $map?wid = $map?target or empty($concept)) then
+            "Cannot merge. Select two different lexical senses and a destination with a valid concept name and ID."
+        else
+            let $from := "#" || $source/@xml:id
+            let $to := "#" || $target/@xml:id
+            let $user := sm:id()//sm:real/sm:username/text()
+            let $audit := <tei:respStmt created="{current-dateTime()}" resp="#{$user}">
+                <tei:resp>changed SW</tei:resp>
+                <tei:name>{$user}</tei:name>
+            </tei:respStmt>
+            let $annotations := collection($config:tls-data-root || "/notes")
+                //tei:sense[@corresp = $from]/parent::tls:ann
+            let $replace :=
+                for $ann in $annotations
+                return update replace $ann with
+                    tlslib:merged-attribution($ann, $from, $to, $target, $concept, $audit)
+            let $entries := ($source | $target)/ancestor::tei:entry[1]
+            let $counts := for $entry in $entries return lw:update-word-ann-count($entry)
+            return "OK"
+};
+
+(: Replace each annotation once so its concept and sense stay in sync. :)
+declare function tlslib:merged-attribution($ann as element(tls:ann), $from as xs:string, $to as xs:string,
+    $target as element(tei:sense), $concept as map(*), $audit as element(tei:respStmt)) as element(tls:ann) {
+    element {node-name($ann)} {
+        $ann/@* except ($ann/@concept, $ann/@concept-id),
+        attribute concept {$concept?name},
+        attribute concept-id {$concept?id},
+        for $child in $ann/node()
+        return typeswitch ($child)
+            case element(tei:sense) return
+                if ($child/@corresp = $from) then
+                    element {node-name($child)} {
+                        $child/@* except $child/@corresp, attribute corresp {$to},
+                        $target//tei:gramGrp, $target//tei:def
+                    }
+                else $child
+            case element(tei:link) return
+                let $tokens := tokenize(normalize-space($child/@target), "\s+")
+                let $passage := $ann/tls:text/tls:srcline/@target
+                return
+                    if ($tokens = $from or
+                        (count($tokens) = 2 and $tokens[1] = $passage and starts-with($tokens[2], "#uuid-")))
+                    then
+                        let $refs := if ($tokens = $from) then
+                            (for $token in $tokens return if ($token = $from) then $to else $token)
+                            else ($tokens[1], $to)
+                        return element {node-name($child)} {
+                            $child/@* except $child/@target,
+                            attribute target {string-join($refs, " ")}, $child/node()
+                        }
+                    else $child
+            case element(tls:metadata) return
+                element {node-name($child)} {$child/@*, $child/node(), $audit}
+            default return $child
+    }
 };
 
 (:~

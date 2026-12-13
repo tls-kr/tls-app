@@ -423,7 +423,7 @@
                     "schema": {
                        "type" : "string",
                        "default" : "chars",
-                       "enum" : ["concepts", "chars", "users", "texts"]
+                       "enum" : ["concept", "concepts", "chars", "users", "syn-func", "texts"]
                        }
                 },
                 {
@@ -432,7 +432,7 @@
                     "required": true,
                     "schema": {
                      "type" : "string",
-                     "enum" : ["diachronic", "by-text", "by-syn-func", "by-char", "by-concept", "none"],
+                     "enum" : ["diachronic", "by-diachronic", "by-text", "syn-func", "by-syn-func", "by-char", "concept", "by-concept", "by-pos", "by-sem-feat", "none"],
                      "default" : "diachronic"
                      }
                 },
@@ -442,7 +442,7 @@
                     "required": false,
                     "schema": {
                      "type" : "string",
-                     "enum" : ["diachronic", "by-text", "by-syn-func", "by-char", "by-concept", "none"],
+                     "enum" : ["diachronic", "by-diachronic", "by-text", "syn-func", "by-syn-func", "by-char", "concept", "by-concept", "by-pos", "by-sem-feat", "none"],
                      "default" : "none"
                      }
                      

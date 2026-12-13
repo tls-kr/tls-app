@@ -37,6 +37,24 @@ let $entries := collection($config:tls-data-word-root)//tei:entry[@tls:concept-i
 return $entries
 };
 
+declare function lw:concept-for-sense($sense as element(tei:sense)*) as map(*)? {
+    if (count($sense) != 1) then ()
+    else
+        let $entry := $sense/ancestor::tei:entry[1]
+        let $id := normalize-space($entry/@tls:concept-id)
+        let $name := normalize-space($entry/@tls:concept)
+        return
+            if ($id = "" or $name = "") then ()
+            else
+                let $catalogue := (collection($config:tls-data-root || "/concepts"),
+                    collection($config:tls-data-root || "/domain"))//tei:div[@type = "concept" and @xml:id = $id]
+                where count($catalogue) = 1
+                return
+                    if (normalize-space($catalogue/tei:head[1]) = $name) then
+                        map {"id": $id, "name": $name}
+            else ()
+};
+
 
 declare function lw:display-word($e, $map){
 let $update := if ($e/@n) then () else lw:update-word-ann-count($e)

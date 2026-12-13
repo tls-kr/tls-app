@@ -1,76 +1,89 @@
-/* Javascript functions to process the citations
- * The url is expected to be configured at /krx/ on the same server to avoid CORS issues.
- * The dev server mimicks this by providing dummy functions locally
- */
-
-// the dev server needs a different prefix
-
-const urlprefix =  window.location.host.includes('8443') ? '/exist/apps/tls-app/' : '/'
-
-
-
+/* Citation search controls. */
+let citationRequest;
 
 function do_citation() {
-  var item = $('#input-target').val();
-  var perspective = $('#select-perspective').val()
-  var group1 = $('#select-grouping-1').val()
-  var group2 = $('#select-grouping-2').val()
-  $.ajax({
-  type : "GET",
-  dataType : "html",
-  url : urlprefix +  "citations/"+perspective+"/"+group1+"?item="+item+"&group2="+group2, 
-  success : function(resp){
-    $('#cit-results').html(resp.responseText);
-    },
-  error: function(resp){
-    console.log('an error has occurred?!', resp.status, urlprefix)
-    },
-  complete : function(resp){
-  //  var res = String(resp);
-    $('#cit-results').html(resp.responseText);
+  const results = $('#cit-results');
+  const input = $('#input-target');
+  const perspective = $('#select-perspective').val();
+  const group1 = $('#select-grouping-1').val();
+  const group2 = $('#select-grouping-2').val();
+
+  if (citationRequest) {
+    citationRequest.abort();
   }
-  });
-  $('#cit-results').html('Processing data, just a moment please.')
-};
-
-
-function cit_set_value(perspective, item){
-  $('#select-perspective').val(perspective).change();
-  $('#input-target').val(item);
-};
-
-
-// for concepts, synfunc we provide autocomplete
-
-function initialize_cit_autocomplete(){
-    var type =   $('#select-perspective').val();
-    $('#input-target').val('');
-    console.log("Initializing autocomplete functions");
-    $( "#input-target" ).autocomplete({
-      appendTo: "#input-group",
-      response : function(event, ui){
-      // need to reset this, in case of a new SF
-        $("#input-id-span" ).html("xxx");     
-        $("#def-old-sf-span").html("<span class='warn'>If the new item is not from the list, please add a definition below!</span>")
-      },
-      source: function( request, response ) {
-        $.ajax( {
-          url: "api/autocomplete",
-          dataType: "jsonp",
-          data: {
-            term: request.term,
-	        type: type
-          },
-          success: function( data ) {
-            response( data );
-          }
-        } );
-      },
-      minLength: 1,
-      select: function( event, ui ) {
-        $("#input-id-span" ).html(ui.item.id);     
-        console.log( "Selected: " + ui.item.value + " aka " + ui.item.id );
+  results.text('Processing data, just a moment please.');
+  citationRequest = $.ajax({
+    url: 'citations/' + encodeURIComponent(perspective) + '/' + encodeURIComponent(group1),
+    data: { item: input.data('citation-id') || input.val().trim(), group2: group2 },
+    dataType: 'html',
+    success: function (html) {
+      results.html(html);
+    },
+    error: function (response, status) {
+      if (status !== 'abort') {
+        results.text('Could not load citations. Please try again.');
       }
-    } );
-};
+    }
+  });
+}
 
+function cit_set_value(perspective, item, label) {
+  $('#select-perspective').val(perspective).trigger('change');
+  $('#input-target').val(label || item).data('citation-id', item);
+}
+
+$(function () {
+  const input = $('#input-target');
+  const perspective = $('#select-perspective');
+
+  input.autocomplete({
+    appendTo: '#input-target-group',
+    source: function (request, respond) {
+      $.ajax({
+        url: 'api/autocomplete',
+        dataType: 'jsonp',
+        data: { term: request.term, type: perspective.val() },
+        success: respond,
+        error: function () { respond([]); }
+      });
+    },
+    select: function (event, ui) {
+      input.val(ui.item.label).removeData('citation-id');
+      return false;
+    }
+  });
+
+  function updateAutocomplete() {
+    input.autocomplete('close').autocomplete('option', 'disabled',
+      !['concept', 'syn-func'].includes(perspective.val()));
+  }
+
+  perspective.on('change', function () {
+    input.val('').removeData('citation-id');
+    updateAutocomplete();
+  });
+  input.on('input', function () {
+    input.removeData('citation-id');
+  });
+  input.on('keydown', function (event) {
+    if (event.key === 'Enter' && !event.isDefaultPrevented()) {
+      event.preventDefault();
+      do_citation();
+    }
+  });
+
+  $('#cit-results').on('click', '[data-citation-perspective]', function () {
+    cit_set_value(this.dataset.citationPerspective, this.dataset.citationItem, this.dataset.citationLabel);
+  }).on('click', '[data-citation-translation]', function () {
+    show_dialog('att-tr-dialog', {
+      line: this.dataset.line,
+      seg_id: this.dataset.segmentId,
+      att_id: this.dataset.citationTranslation
+    });
+  });
+
+  updateAutocomplete();
+  if (input.val().trim()) {
+    do_citation();
+  }
+});

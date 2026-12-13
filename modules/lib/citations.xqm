@@ -17,8 +17,6 @@ import module namespace ltx="http://hxwd.org/taxonomy" at "taxonomy.xqm";
 import module namespace lpm="http://hxwd.org/lib/permissions" at "permissions.xqm";
 import module namespace ltg="http://hxwd.org/tags" at "tags.xqm";
 
-import module namespace src="http://hxwd.org/search" at "../search.xql";
-
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
 declare namespace tls="http://hxwd.org/ns/1.0";
 
@@ -46,10 +44,12 @@ declare variable $lct:grouping := map{
 "by-sem-feat": "By Semantic Feature", 
 "by-pos": "By Part Of Speech" 
 };
-declare variable $lct:use-tax := ("by-concept", "by-diachronic", "by-syn-func");
+declare variable $lct:taxonomies := map {
+    "by-concept": "tls-concepts-top",
+    "by-diachronic": "tls-dates",
+    "by-syn-func": "tls-syn-func"
+};
 declare function lct:citations-form($node as node()*, $model as map(*), $item as xs:string?, $perspective as xs:string?){
-let $n := if (string-length($model?n)>0) then $model?n else 20
-return
 (
 <div class="row">
  <div class="col-md-1"></div>
@@ -59,12 +59,10 @@ return
     , 'col' : 'col-md-2'
     , 'value' : $item
     , 'label' : 'Item:'
-    , 'extra-elements' :  <span id="input-id-span" style="display:none;"></span>
     })}
  {lrh:form-control-select(map{
     'id' : 'select-perspective'
     , 'col' : 'col-md-3'
-    , 'attributes' : map{'onchange' :'initialize_cit_autocomplete()'}
     , 'option-map' : $lct:perspectives
     , 'selected' : $perspective
     , 'label' : 'Perspectives:'
@@ -84,7 +82,7 @@ return
     'id' : 'select-grouping-2'
     , 'col' : 'col'
     , 'selected' : 'none'
-    , 'option-map' : map:merge(($lct:grouping , map:entry('none', 'None')))
+    , 'option-map' : map:put($lct:grouping, 'none', 'None')
  })}
  </div>
  </div>
@@ -94,242 +92,200 @@ return
  </div>
 </div>,
 <hr/>,
-if (1 = 1) then <div class="row" id="cit-results"/> else
-<div class="row" id="cit-results">
- <div class="col-md-1">x</div>
- <div class="col-md-2"><b>Most frequent concepts</b>
-{lct:citations(map{"parameters" : map{"perspective" : "concept", "count" : $n}})}
- </div>
- <div class="col-md-2"><b>Most frequent characters</b>
-{lct:citations(map{"parameters" : map{"perspective" : "chars", "count" : $n}})}
- </div>
- {if (1 = 1) then () else 
- <div class="col-md-3"><b>Most prolific contributors</b>
-{lct:citations(map{"parameters" : map{"perspective" : "users", "count" : $n}})}
- </div>
- }
- {if (1 = 2) then () else 
- <div class="col-md-2"><b>Most attributed texts</b>
-{lct:citations(map{"parameters" : map{"perspective" : "texts", "count" : $n}})}
- </div>
- }
- {if (1 = 1) then () else 
- <div class="col-md-4"><b>Most recent citations</b>
-{lct:recent(10)}
- </div>
- }
-</div>,
+<div class="row" id="cit-results" aria-live="polite"/>,
 <hr/>
 )
 };
 
-(: this is called via API to actually execute the requested analysis :)
+(: Called by the citations API. :)
 declare function lct:citations($map as map(*)){
-let $perspective := $map?parameters?perspective
-, $count := if (string-length($map?parameters?count) > 0) then xs:int($map?parameters?count) else 10 
-, $item := $map?parameters?item
-, $sort := if (string-length($map?parameters?sort)>0) then $map?parameters?sort else ""
-return
-if (string-length($item) > 0) then
-   let $set :=
-     switch ($perspective)
-       case "chars" return $config:tls-ann[tei:form/tei:orth[. = $item]]
-       case "concept" return $config:tls-ann[@concept = $item]
-       case "syn-func" return $config:tls-ann[.//tls:syn-func[. = $item]]
-       case "users" return $config:tls-ann[tls:metadata[@resp="#"||$item]]
-       case "texts" return $config:tls-ann[.//tls:srcline/@title[. = $item]]
-       default return ()
-   return 
-    let $res := lct:by-item($set, $map)
-    let $k := map:keys($res)
-    , $total := sum(for $l in $k return map:get($res, $l)[1])
-   return 
-   (<div class="col-md-1"><h3>Total: {$total}</h3></div>,
-     <div class="col-md-10">
-        {if ($map?parameters?grouping = $lct:use-tax) then
-            <ul>{lct:add-n($res) => ltx:tax-sum-n() => ltx:tax-prune() => lct:format-result-tree()}</ul>
-        else lct:format-result-map($res, 1)}
-    </div>
+    let $params := $map?parameters
+    let $perspective := if ($params?perspective = "concepts") then "concept" else $params?perspective
+    let $item := string($params?item)
+    let $limit := xs:integer(($params?count[string(.) != ""], 10)[1])
+    return
+        if (normalize-space($item) = "") then lct:by-top($perspective, $limit)
+        else
+            let $set := switch ($perspective)
+                case "chars" return
+                    let $notes := $config:tls-data-root || "/notes"
+                    return
+                        (collection($notes || "/swl"), collection($notes || "/doc"))
+                        //tei:orth[. = $item]/parent::tei:form/parent::tls:ann
+                case "concept" return $config:tls-ann[@concept = $item or @concept-id = $item]
+                case "syn-func" return $config:tls-ann[.//tls:syn-func[. = $item or @corresp = ("#" || $item, $item)]]
+                case "users" return $config:tls-ann[tls:metadata/@resp = ("#" || $item, $item)]
+                case "texts" return $config:tls-ann[tls:text/tls:srcline/@title = $item]
+                default return ()
+            let $group := $params?grouping
+            let $secondary := ($params?group2[. != ""], "none")[1]
+            let $groups := lct:group-citations($set, $group)
+            let $total := count($set)
+            return (
+                <div class="col-md-2"><h3>Total: {$total}</h3></div>,
+                <div class="col-md-10">{
+                    if ($total = 0) then <p>No citations found.</p>
+                    else lct:format-groups($groups, $group, $secondary, $total)
+                }</div>
+            )
+};
+
+declare function lct:group-citations($set, $group as xs:string) as map(*){
+    map:merge(
+        for $ann in $set
+        for $key in lct:get-grouping-keys($ann, $group)
+        group by $key
+        return map:entry($key, $ann)
     )
-else
-   lct:by-top($perspective, $count)
 };
 
-declare function lct:format-result-tree($node as node()) {
- typeswitch ($node)
- case element(tei:category) return 
-   let $s := $node/@sum
-   , $cnt := if ($s) then $s else $node/@n
-   , $desc := $node/tei:catDesc/text()
-   , $uid := util:uuid()
-   return
-   if ($s = $node/tei:category/@sum) then (<span title="{$desc}">({$desc})→</span>, for $nn in $node/node() return lct:format-result-tree($nn))
-   else
-    <li><span data-toggle="collapse" data-target="#res-map-{$uid}">{$desc} ({data($cnt)})</span>
-    <ul id="res-map-{$uid}" class="collapse container">{for $nn in $node/node() return lct:format-result-tree($nn)}</ul>
-    </li>
- case element(tls:ann) return lct:format-citation($node, map{})   
- case element(tei:span) return 
-   let $t := $node/text() 
-   return
-   if ($t = 'none') then () else <span>{lct:format-key($t)}</span>
- case element(tei:debug) return ()
- case element(tei:catDesc) return ()
- case element(tei:div) return  for $nn in $node/node() return lct:format-result-tree($nn)
- case element(*) return local-name($node)
-(: for $nn in $node/node() return lct:format-result-tree($nn):)
- default return ()
+declare function lct:get-grouping-keys($ann, $group as xs:string) as xs:string+ {
+    let $keys := switch ($group)
+        case "by-diachronic"
+        case "diachronic" return lmd:get-metadata($ann, "tls-dates")[. != "notav"]
+        case "texts"
+        case "by-text" return $ann/tls:text/tls:srcline/@title
+        case "syn-func" return $ann//tls:syn-func
+        case "by-syn-func" return
+            for $sf in $ann//tls:syn-func
+            return (replace($sf/@corresp, "^#", "")[. != ""], string($sf))[1]
+        case "by-sem-feat" return $ann//tls:sem-feat
+        case "by-pos" return $ann//tei:pos
+        case "chars"
+        case "by-char" return ($ann/tei:form/tei:orth)[1]
+        case "concept" return $ann/@concept
+        case "by-concept" return ($ann/@concept-id[. != ""], $ann/@concept)[1]
+        case "users" return replace($ann/tls:metadata/@resp, "^#", "")
+        default return ()
+    let $values := distinct-values($keys ! string(.))[. != ""]
+    return if (exists($values)) then $values else ""
 };
 
-declare function lct:by-item($set, $map){
-map:merge(
-let $key1 := $map?parameters?grouping
-, $key2 := if (string-length($map?parameters?group2) > 0) then $map?parameters?group2 else "none" 
-, $sort := $map?parameters?sort
-for $a in $set
- let $o := lct:get-grouping-key($a, $key1)
- group by $o
- let $s := lct:get-sort-key($a, $sort)
- order by $s descending
- return 
- map:entry($o, (count($a),
-  map:merge(
-   for $b in $a
-    let $o2 := lct:get-grouping-key($b, $key2[1])
-    group by $o2
-    let $s2 := lct:get-sort-key($b, $sort[1])
-    order by $s2
-    return 
- map:entry($o2, (count($b), $b))))
- ))
-};
-
-declare function lct:format-result-map($map, $level){
-let $k := map:keys($map)
-, $total := sum(for $l in $k return map:get($map, $l)[1])
-return
-<div id="result-map-top-{$level}">
-  {for $l at $pos in $k
-  let $cnt := map:get($map, $l)[1]
-  , $pc := format-number(($cnt div $total) * 100, "0.#") 
-  , $cd := if ($cnt > 0) then "&#160;(" || $cnt || " / "||$pc||"%)" else "" 
-  , $uid := util:uuid()
-  , $class := if ($l = 'none') then () else "collapse container"
-  , $cc := if (starts-with($l, 'dat')) then $l else $cnt
-  order by $cc descending
-  return
-  <div id="res-map-{$level}-{$pos}">
-  {if ($l = 'none') then () else (<h3 data-toggle="collapse" data-target="#res-map-{$uid}">{lct:format-key($l)} {$cd}</h3> )}
-  <div id="res-map-{$uid}" class="{$class}">
-{for $e at $epos in map:get($map, $l)
- return
-  typeswitch($e[1])
-   case xs:int return 
-    (for $f in $e return lct:format-citation($f[2], map{}) )
-   case element(tls:ann) return 
-    (for $f in $e return lct:format-citation($f, map{})    )
-   case map() return lct:format-result-map($e, $level+1)
-   default return ()
-}
-{if ($l = 'none') then () else if (lpm:can-use-linked-items()) then <div class="float-right">Select items to apply these actions: {ltg:tag-actions($uid)}</div> else ()}
-</div>
-</div>
-}
-</div>
-};
-
-(:~ 
-get the name for the key, not exactly elegant //
-:)
-declare function lct:format-key($k){
-if (starts-with($k, 'dat') ) 
- then ltx:get-catdesc($k, 'tls-dates', 'desc')
-else if (starts-with($k, 'uuid')) 
- then ltx:get-catdesc($k, 'tls-concepts-top', 'desc')
-else
- $k
-};
-
-declare function lct:by-top($perspective, $n){
-let $l := subsequence( for $a in $config:tls-ann
-        let $o := lct:get-grouping-key($a, $perspective)
-        group by $o
-        let $cnt := count($a)
-        order by $cnt descending
-        where $cnt > $n
-        return 
-        [$cnt, $o[1]], 1, $n)
-let $res := <ol >
-    {
-    for $i at $pos in $l
+declare function lct:format-groups($groups, $group, $secondary, $total){
+    let $taxonomy := $lct:taxonomies($group)
     return
-       if ($perspective = 'users') then
-        let $u := substring($i?2, 2)
-         return
-         <li pos="{$pos}" onclick="cit_set_value('{$perspective}', '{string($i?2)}')">{tu:get-member-name($i?2)} ({$i?1})</li>
-       else
-        <li pos="{$pos}" onclick="cit_set_value('{$perspective}', '{lct:format-key(string($i?2))}')">{lct:format-key(string($i?2))} ({$i?1})</li>
-        }
-    </ol>
-
-return $res
-};
-(: we expect a tls:ann node here :)
-declare function lct:get-grouping-key($a, $group){
-let $g := if (string-length($group) > 0) then $group else "none"
-let $gk :=
-switch($g)
-case "by-diachronic"
-case "diachronic" return lmd:get-metadata($a, "tls-dates")
-case "texts"
-case "by-text" return $a//tls:srcline/@title
-case "syn-func"
-case "by-syn-func" return for $s in $a//tls:syn-func/@corresp return substring($s, 2)
-case "by-sem-feat" return $a//tls:sem-feat
-case "by-pos" return $a//tei:pos
-case "chars"
-case "by-char" return ($a//tei:form/tei:orth)[1]
-case "concept"
-case "by-concept" return ($a//@concept-id)[1]
-case "users"
-case "by-user" return ($a//tls:metadata/@resp)[1]
-default return "none"
-return
-if ($gk) then $gk else "none"
+        if ($taxonomy) then lct:format-tree($groups, $taxonomy, $group, $secondary, $total)
+        else lct:format-result-map($groups, $group, $secondary, $total)
 };
 
-declare function lct:get-sort-key($a, $sort){
-count($a)
+declare function lct:format-result-map($groups as map(*), $group, $secondary, $total){
+    <div>{
+        for $key in map:keys($groups)
+        let $anns := $groups($key)
+        let $count := count($anns)
+        let $label := lct:format-key($key, $group, $anns[1])
+        let $pct := format-number($count div $total * 100, "0.#")
+        let $id := "res-map-" || util:uuid()
+        order by $count descending, $label, $key
+        return
+            if ($group = "none") then lct:format-group($anns, $secondary)
+            else
+                <div>
+                    <h3><button class="btn btn-link text-left" type="button" data-toggle="collapse"
+                        data-target="#{$id}" aria-controls="{$id}" aria-expanded="false">{$label} ({$count} / {$pct}%)</button></h3>
+                    <div id="{$id}" class="collapse container">
+                        {lct:format-group($anns, $secondary)}
+                        {if (lpm:can-use-linked-items()) then
+                            <div class="float-right">Select items to apply these actions: {ltg:tag-actions(substring-after($id, "res-map-"))}</div>
+                        else ()}
+                    </div>
+                </div>
+    }</div>
 };
 
-declare function lct:group-by-key($set as node()*, $key as xs:string){
-for $s in $set 
-let $o := lct:get-grouping-key($s, $key)
-group by $o
-return $s
+declare function lct:format-group($anns, $secondary){
+    if ($secondary = "none") then
+        for $ann in $anns return lct:format-citation($ann, map{})
+    else lct:format-groups(lct:group-citations($anns, $secondary), $secondary, "none", count($anns))
 };
 
-declare function lct:recent($n){
-let $ann := $config:tls-ann//tls:ann
-, $l := subsequence(
-for $a in $ann
- let $o := ($a//tls:metadata/@created)[1]
- order by $o descending
-return 
-    $o/ancestor::tls:ann, 1, 10)
+declare function lct:format-tree($groups, $taxonomy, $group, $secondary, $total){
+    let $category := (collection($config:tls-data-root || "/core")//tei:category[@xml:id = $taxonomy])[1]
+    (: Walk the taxonomy in memory to avoid a database lookup for each branch. :)
+    let $root := document {$category}/tei:category
+    let $keys := map:keys($groups)
+    let $matched := $root/descendant-or-self::tei:category[@xml:id = $keys]
+    let $active := ($matched | $matched/ancestor::tei:category)/@xml:id/string()
+    let $tree := lct:tree-branch($root[@xml:id = $active], $groups, $active)
+    let $remaining := map:remove($groups, $matched/@xml:id/string())
+    return (
+        if (exists($tree)) then <ul>{lct:format-tree-branch($tree, $secondary)}</ul> else (),
+        if (map:size($remaining) gt 0) then lct:format-result-map($remaining, $group, $secondary, $total) else ()
+    )
+};
 
-let $res := 
+declare function lct:tree-branch($category as element(tei:category)?, $groups as map(*), $active as xs:string*) as map(*)? {
+    let $direct := $groups(string($category/@xml:id))
+    let $children := for $child in $category/tei:category[@xml:id = $active]
+        return lct:tree-branch($child, $groups, $active)
+    let $all := $direct | $children?all
+    where exists($all)
+    return map {
+        "label": string($category/tei:catDesc),
+        "direct": $direct,
+        "all": $all,
+        "children": $children
+    }
+};
 
-    for $i at $pos in $l
-    where $pos < $n
+declare function lct:format-tree-branch($branch as map(*), $secondary){
+    let $id := "res-map-" || util:uuid()
+    let $anns := $branch?direct
+    let $count := count($branch?all)
     return
-    lct:format-citation($i, map{})
-
-return $res
+        <li>
+            <button class="btn btn-link text-left" type="button" data-toggle="collapse"
+                data-target="#{$id}" aria-controls="{$id}" aria-expanded="false">{$branch?label} ({$count})</button>
+            <div id="{$id}" class="collapse">
+                {if (exists($branch?children)) then
+                    <ul>{
+                        for $child in $branch?children
+                        order by count($child?all) descending, $child?label
+                        return lct:format-tree-branch($child, $secondary)
+                    }</ul>
+                else ()}
+                {if ($anns) then lct:format-group($anns, $secondary) else ()}
+            </div>
+        </li>
 };
 
-declare function lct:format-citation($node as node()*, $options as map(*)){
-let $creator-id := if ($node/tls:metadata/@resp) then substring($node/tls:metadata/@resp, 2) else ()
+declare function lct:format-key($key as xs:string, $group as xs:string, $ann){
+    if ($key = "") then "Unclassified"
+    else
+        switch ($group)
+            case "by-diachronic"
+            case "diachronic" return (ltx:get-catdesc($key, "tls-dates", "desc")[. != ""], $key)[1]
+            case "by-concept" return ($ann/@concept/string()[. != ""], $key)[1]
+            case "by-syn-func" return
+                ($ann//tls:syn-func[@corresp = ("#" || $key, $key)]/string()[. != ""], $key)[1]
+            case "users" return tu:get-member-name($key)
+            default return $key
+};
+
+declare function lct:by-top($perspective, $limit){
+    let $entries := subsequence(
+        for $ann in $config:tls-ann
+        for $key in lct:get-grouping-keys($ann, $perspective)[. != ""]
+        group by $key
+        let $count := count($ann)
+        order by $count descending, $key
+        return array {$key, $count, $ann[1]},
+        1, $limit
+    )
+    return
+        <div class="col-md-10 offset-md-1"><ol>{
+            for $entry in $entries
+            let $label := lct:format-key($entry?1, $perspective, $entry?3)
+            return
+                <li><button class="btn btn-link" type="button" data-citation-perspective="{$perspective}"
+                    data-citation-item="{$entry?1}" data-citation-label="{$label}">{$label} ({$entry?2})</button></li>
+        }</ol></div>
+};
+
+declare function lct:format-citation($source as element(tls:ann), $options as map(*)){
+(: Copy each row once for the field lookups used to render it. :)
+let $node := document {$source}/tls:ann
+, $creator-id := if ($node/tls:metadata/@resp) then substring($node/tls:metadata/@resp, 2) else ()
 , $concept := data($node/@concept)
 , $exemplum := if ($node/tls:metadata/@rating) then xs:int($node/tls:metadata/@rating) else 0
 , $bg := if ($exemplum > 0) then "protypical-"||$exemplum else "bg-light"
@@ -339,7 +295,7 @@ let $creator-id := if ($node/tls:metadata/@resp) then substring($node/tls:metada
 , $creation-date := format-dateTime($node/tls:metadata/@created, "[Y0001]-[M01]-[D01]/[H01]:[m01]:[s01]")
 , $src := data($node/tls:text/tls:srcline/@title)
 , $line := string-join($node/tls:text/tls:srcline/text(), '') => normalize-space()
-, $type := $node/ancestor::tei:TEI/@type
+, $type := $source/ancestor::tei:TEI/@type
 , $target := substring(data($node/tls:text/tls:srcline/@target), 2)
 , $loc := try {xs:int((tokenize($target, "_")[3] => tokenize("-"))[1])} catch * {0}
 , $tr := string-join($node/tls:text/tls:line/text(), '') => normalize-space()
@@ -350,14 +306,14 @@ let $creator-id := if ($node/tls:metadata/@resp) then substring($node/tls:metada
 , $attid := $node/@xml:id/string()
 return
 <div class="row {$bg}">
-<div class="col-sm-1" title="{$creation-date}"><span class="chn-font">{$zi}</span> ({$pr}){lct:set-value('chars', $zi)}</div>
-<div class="col-sm-1"><a href="concept.html?concept={$concept}{$node//tei:sense/@corresp}">{$concept}</a> {lct:set-value('concept', $concept)}</div>
+<div class="col-sm-1" title="{$creation-date}"><span class="chn-font">{$zi}</span> ({$pr}){lct:set-value('chars', ($node/tei:form/tei:orth)[1])}</div>
+<div class="col-sm-1"><a href="concept.html?concept={encode-for-uri($concept)}{$node/tei:sense/@corresp}">{$concept}</a> {lct:set-value('concept', $concept)}</div>
 <div class="col-sm-4"><a href="textview.html?location={$target}{if ($type='remote')then '&amp;mode=remote'else()}" class="font-weight-bold">{$src, $loc}</a>&#160;{$line}{if (1) then (<br/>,
-   <button class="btn small" type="button" title="More translations" onclick="show_dialog('att-tr-dialog', {{'line': '{$line}', 'seg_id' : '{$target}', 'att_id' : '{$attid}'}})">
+   <button class="btn small" type="button" title="More translations" data-line="{$line}" data-segment-id="{$target}" data-citation-translation="{$attid}">
 <img class="icon"  src="resources/icons/octicons/svg/info.svg"/></button>,
 <span id="{$attid}-tr">{$tr}</span>
 ) else ()}</div>
-<div class="col-sm-2"><span class="font-weight-bold ml-2">{$sf}</span> {if ($sm) then ("&#160;",<em>{$sm}</em>) else ()} {lct:set-value('syn-func', $sf)}</div>
+<div class="col-sm-2"><span class="font-weight-bold ml-2">{$sf}</span> {if ($sm) then ("&#160;",<em>{$sm}</em>) else ()} {lct:set-value('syn-func', ($sf)[1])}</div>
 <div class="col-sm-3">{$def}
   {lrh:swl-buttons(map{'ann': 'swl', 'resp': $resp, 'user' : sm:id()//sm:real/sm:username/text(), 'creator-id': $creator-id, 'node': $node, 'zi': $zi, 'context' : 'cit', 'marktext' : $marktext})}
   <span><br/>{"{"|| $creator-id ||"}　", $creation-date}</span>
@@ -367,58 +323,12 @@ return
 };
 
 declare function lct:set-value($perspective, $item){
-<span class="btn badge badge-light" onclick="cit_set_value('{$perspective}', '{$item}')" title="set the item and perspective to this value">CIT</span>
-};
-
-declare function lct:set-valuex($perspective, $item){
-<span class="btn badge badge-light" style="background-color:palegreen" onclick="cit_set_value('{$perspective}', '{$item}')">CIT</span>
+    if (string($item) != "") then
+        <button class="btn badge badge-light" type="button" data-citation-perspective="{$perspective}"
+            data-citation-item="{$item}" title="Set the item and perspective to this value">CIT</button>
+    else ()
 };
 
 declare function lct:cit-count($node as node()*, $model as map(*)){
     count($config:tls-ann)
 };
-
-declare function local:format-map($m){
-    <div xmlns="http://www.tei-c.org/ns/1.0">{
-    for $k in map:keys($m)
-    return
-        <div>
-        <span type="group">{$k}</span>
-        {map:get($m, $k)[2]}
-        </div>
-    }</div>    
-};
-
-
-declare function lct:add-n($map as map(*)){
-let $key := map:keys($map)
-, $tax := ltx:get-taxonomy($key[1])
-return
-local:cit-add-n($map, $tax)
-};
-
-declare function local:cit-add-n($map as map(*), $n){
-  typeswitch ($n)
-  case element(tei:category) return
-   let $id := data($n/@xml:id)
-   , $l := count($map?($id))
-   , $m := $map?($id)[2]
-   return
-    element {QName(namespace-uri($n),local-name($n))} {
-    $n/@* except $n/@n,
-    if ($l > 0) then (attribute n {$l} ,
-        for $i at $pos in $map?($id)
-        return
-        typeswitch($i)
-            case map() return local:format-map ($i)
-            case element(*) return $i
-            case xs:integer return <debug>{$i}</debug>
-            case node()+ return ('seq', $pos, $i)
-            default return <debug>other</debug>
-         ) else () ,
-    for $nn in $n/node() return local:cit-add-n($map, $nn)}
-  case element(*)
-   return $n
-  default return $n
-};
-

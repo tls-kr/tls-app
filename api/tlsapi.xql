@@ -43,6 +43,8 @@ declare namespace tx = "http://exist-db.org/tls";
 declare namespace mods="http://www.loc.gov/mods/v3";
 declare namespace fn="http://www.w3.org/2005/xpath-functions";
 
+declare variable $tlsapi:invalid-attribution-sense :=
+    "Cannot save the attribution. Select a lexical sense with a valid concept name and ID.";
 (:~
  : Data for the callback function used for autocompletion
  : @param $type is the type, which directly translates to the division type of the data
@@ -74,7 +76,11 @@ concat($callback, "([", string-join($payload, ","), "]);")
 :)
 
 declare function tlsapi:make-attribution($line-id as xs:string, $line as xs:string, $sense-id as xs:string, 
- $user as xs:string, $currentword as xs:string, $pos as xs:string, $tit as xs:string) as element(){
+ $user as xs:string, $currentword as xs:string, $pos as xs:string, $tit as xs:string) as element(tls:ann)? {
+let $sense := collection($config:tls-data-word-root)//tei:sense[@xml:id = $sense-id]
+let $concept := lw:concept-for-sense($sense)
+where exists($concept)
+return
 let $textid := tokenize($line-id, "_")[1],
 (: we generally use the translation from slot1 :)
 $trm := ltr:get-translations($textid),
@@ -86,9 +92,6 @@ $title-en := lmd:get-metadata($tr, "title"),
 (: $line := collection($config:tls-texts-root)//tei:seg[@xml:id=$line-id],:)
 (: 2024-10-31 might have to rethink this: we are now getting all titles from the catalog, not from the text header. :)
 $title := lmd:get-metadata-from-catalog($line-id, "title"),
-$sense := collection($config:tls-data-word-root)//tei:sense[@xml:id=$sense-id],
-$concept := $sense/ancestor::tei:entry/@tls:concept/string(),
-$concept-id := $sense/ancestor::tei:entry/@tls:concept-id, 
 $wordtmp := $sense/parent::tei:entry/tei:form/tei:orth/text(),
 (:$word := string-join(if (count($wordtmp) = 1) then $wordtmp else 
         for $w in $wordtmp
@@ -96,7 +99,7 @@ $wordtmp := $sense/parent::tei:entry/tei:form/tei:orth/text(),
 $word := $wordtmp[1],
 $uuid := concat("uuid-", util:uuid()),
 $newswl :=
-<tls:ann xmlns="http://www.tei-c.org/ns/1.0" concept="{$concept}" concept-id="{$concept-id}" xml:id="{$uuid}">
+<tls:ann xmlns="http://www.tei-c.org/ns/1.0" concept="{$concept?name}" concept-id="{$concept?id}" xml:id="{$uuid}">
 <link target="#{$line-id} #{$sense-id}"/>
 <tls:text>
 <tls:srcline title="{$tit}" target="#{$line-id}" pos="{$pos}">{$line}</tls:srcline>
@@ -123,16 +126,20 @@ $newswl
 (: instead of using a uuid-named file hierarchy, this version uses one file per text to store the annotations :)
 declare function tlsapi:save-swl-to-docs($line-id as xs:string, $line as xs:string, $sense-id as xs:string, 
 $user as xs:string, $currentword as xs:string, $pos as xs:string, $tit as xs:string) {
-let $targetcoll := if (xmldb:collection-available($config:tls-data-root || "/notes/doc")) then $config:tls-data-root || "/notes/doc" else 
-    concat($config:tls-data-root || "/notes", xmldb:create-collection($config:tls-data-root || "/notes", "doc"))
-,$textid := tokenize($line-id, "_")[1]
+let $textid := tokenize($line-id, "_")[1]
 ,$seg := collection($config:tls-texts-root)//tei:seg[@xml:id=$line-id]
 return
 if ($seg/@state='locked') then "Line is locked.  Please add punctuation before attempting to attribute."
+else
+let $newswl := tlsapi:make-attribution($line-id, $line, $sense-id, $user, $currentword, $pos, $tit)
+return
+if (empty($newswl)) then $tlsapi:invalid-attribution-sense
 else (
+let $targetcoll := $config:tls-data-root || "/notes/doc"
+let $targetcoll := if (xmldb:collection-available($targetcoll)) then $targetcoll
+    else xmldb:create-collection($config:tls-data-root || "/notes", "doc")
 let $docname :=  $textid || "-ann.xml"
  ,$cat := try{lmd:checkCat($seg,  "swl")} catch * {()} 
-,$newswl:=tlsapi:make-attribution($line-id, $line, $sense-id, $user, $currentword, $pos, $tit)
 ,$targetdoc :=   if (doc-available(concat($targetcoll,"/",$docname))) then
                     doc(concat($targetcoll,"/", $docname)) else 
                     (
@@ -181,7 +188,8 @@ else
 (: ,data($newswl/@xml:id):)
  ,sm:chmod(xs:anyURI($targetcoll || "/" || $docname), "rwxrwxr--")
  (: for the CHANT files: grant access when attribution is made :)
- , "Attribution has been saved. Thank you for your contribution."
+ , let $updated := lw:update-sense-id-ann-count($sense-id, 1)
+   return "Attribution has been saved. Thank you for your contribution."
  )
  else "No access"
  )
@@ -203,8 +211,11 @@ $notes-path as xs:string, $user as xs:string, $currentword as xs:string, $pos as
 
 if (($line-id != "xx") and ($sense-id != "xx")) then
 let $newswl:=tlsapi:make-attribution($line-id, $line, $sense-id, $user, $currentword, $pos, "")
-,$uuid := $newswl/tls:ann/@xml:id
-,$path := concat($notes-path, substring($uuid, 6, 2))
+return
+if (empty($newswl)) then $tlsapi:invalid-attribution-sense
+else
+let $uuid := $newswl/@xml:id
+let $path := concat($notes-path, substring($uuid, 6, 2))
 return (
 if (xmldb:collection-available($path)) then () else
 (xmldb:create-collection($notes-path, substring($uuid, 6, 2)),
@@ -227,15 +238,8 @@ else
 
 
 declare function tlsapi:save-swl($line-id as xs:string, $line as xs:string, $sense-id as xs:string, $pos as xs:string, $tit as xs:string){
-let $notes-path := concat($config:tls-data-root, "/notes/new/")
 let $user := sm:id()//sm:real/sm:username/text()
-let $currentword := ""
-, $return := tlsapi:save-swl-to-docs($line-id, $line, $sense-id, $user, $currentword, $pos, $tit)
-(: update the swl count on this sense/word :)
-(:, $s := collection($config:tls-data-word-root)//tei:sense[@xml:id = $sense-id]:)
-, $update := lw:update-sense-id-ann-count($sense-id, 1)
-return $return
-
+return tlsapi:save-swl-to-docs($line-id, $line, $sense-id, $user, "", $pos, $tit)
 };
 
 (: so this is now the xquery that displays the dialog for 
