@@ -644,13 +644,15 @@ async function open_translation_export(button) {
 
 function translation_export_choice(dialog) {
   const selection = dialog.querySelector('#select-scope').value;
+  const format = dialog.querySelector('#export-format').value;
   const includeSource = dialog.querySelector('#include-source').checked;
   const includeSegid = dialog.querySelector('#include-segid').checked;
   return {
     selection: selection,
+    format: format,
     includeSource: includeSource,
     includeSegid: includeSegid,
-    key: [selection, includeSource, includeSegid].join('/')
+    key: [selection, format, includeSource, includeSegid].join('/')
   };
 }
 
@@ -666,26 +668,34 @@ function refresh_translation_export_controls(dialog) {
     if (!button.dataset.label) {
       button.dataset.label = button.textContent.trim();
     }
+    const label = button.hasAttribute('data-export-single')
+      ? 'Download ' + choice.format.toUpperCase()
+      : button.dataset.label;
     const completed = (button.dataset.completed || '').split(' ').includes(choice.key);
     button.classList.toggle('btn-primary', !completed);
     button.classList.toggle('btn-outline-success', completed);
-    button.textContent = completed ? '✓ ' + button.dataset.label + ' again' : button.dataset.label;
+    button.textContent = completed ? '✓ ' + label + ' again' : label;
     button.title = completed ? 'Download already started for these options' : '';
   });
 }
 
-async function download_translation_pdf(button) {
+async function download_translation(button) {
   const dialog = button.closest('.modal');
   const errorMessage = dialog.querySelector('[data-export-error]');
   const progress = dialog.querySelector('[data-export-progress]');
   const status = dialog.querySelector('[data-export-status]');
-  const controls = dialog.querySelectorAll('[data-export-download], #select-scope, #include-source, #include-segid');
+  const controls = dialog.querySelectorAll('[data-export-download], #select-scope, #export-format, #include-source, #include-segid');
   const choice = translation_export_choice(dialog);
+  const formatLabel = choice.format.toUpperCase();
+  const mimeType = choice.format === 'docx'
+    ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    : 'application/pdf';
   const scope = ['all', 'page'].includes(choice.selection) ? choice.selection : 'section';
   const params = new URLSearchParams({
     textid: dialog.dataset.textid,
     trid: dialog.dataset.trid,
     scope: scope,
+    format: choice.format,
     'include-source': choice.includeSource,
     'include-segid': choice.includeSegid
   });
@@ -706,15 +716,15 @@ async function download_translation_pdf(button) {
   controls.forEach(control => { control.disabled = true; });
   errorMessage.hidden = true;
   progress.hidden = false;
-  status.textContent = 'Generating PDF…';
+  status.textContent = 'Generating ' + formatLabel + '…';
   try {
     const response = await fetch('api/export_translation?' + params, {signal: controller.signal});
-    const contentType = response.headers.get('Content-Type') || '';
-    if (!response.ok || !contentType.startsWith('application/pdf')) {
-      const message = contentType.startsWith('text/plain') ? await response.text() : '';
+    const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    if (!response.ok || contentType !== mimeType) {
+      const message = contentType === 'text/plain' ? await response.text() : '';
       throw new Error(message || 'The server could not download this translation.');
     }
-    status.textContent = 'Receiving PDF…';
+    status.textContent = 'Receiving ' + formatLabel + '…';
     const attachment = response.headers.get('Content-Disposition') || '';
     const filename = attachment.match(/filename="([^"]+)"/);
     const blob = await response.blob();
@@ -724,7 +734,7 @@ async function download_translation_pdf(button) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = filename ? filename[1] : 'translation.pdf';
+    link.download = filename ? filename[1] : 'translation.' + choice.format;
     document.body.appendChild(link);
     link.click();
     link.remove();

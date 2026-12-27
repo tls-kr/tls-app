@@ -241,26 +241,33 @@ declare function local:export-trans-dialog($name, $options){
                         "id": "include-segid", "label": "Include segment identifiers", "col": "col-md-4"
                     })}
                 </div>,
+                <div class="form-group">
+                    <label for="export-format">Format</label>
+                    <select id="export-format" class="form-control w-auto">
+                        <option value="pdf">PDF</option>
+                        <option value="docx">Word (.docx)</option>
+                    </select>
+                </div>,
                 (if ($parts gt 1) then
                     <div data-export-parts="" class="mt-2 mb-3">
-                        <p class="mb-2">Download each part as a separate PDF.</p>
+                        <p class="mb-2">Download each part as a separate file.</p>
                         <div class="d-flex flex-wrap">{
                             for $part at $n in $layout
                             return <button type="button" class="btn btn-primary mr-2 mb-2" data-export-download=""
-                                data-part="{$n}" onclick="download_translation_pdf(this)">{
+                                data-part="{$n}" onclick="download_translation(this)">{
                                     string-join(("Download part " || $n || " of " || $parts, lxp:juan-label($part)), " · ")
                                 }</button>
                         }</div>
                     </div>
                  else ()),
                 <div data-export-progress="" hidden="hidden">
-                    <progress class="w-100" aria-label="PDF export progress"/>
+                    <progress class="w-100" aria-label="Translation export progress"/>
                     <p class="mb-0" data-export-status="" role="status"/>
                 </div>,
                 <p class="text-danger mb-0" data-export-error="" role="alert" hidden="hidden"/>
             ),
             "buttons": <button type="button" class="btn btn-primary" data-export-download="" data-export-single=""
-                onclick="download_translation_pdf(this)">Download PDF</button>
+                onclick="download_translation(this)">Download PDF</button>
         })
     } catch lxp:invalid | lxp:missing | lxp:forbidden {
         dialogs:modal-frame($name, map {

@@ -22,6 +22,7 @@ import module namespace lus="http://hxwd.org/lib/user-settings" at "user-setting
 import module namespace dbu="http://exist-db.org/xquery/utility/db" at "../db-utility.xqm";
 
 import module namespace toc="http://hxwd.org/lib/toc" at "toc.xqm";
+import module namespace docx="http://hxwd.org/lib/export-docx" at "export-docx.xqm";
 
 declare namespace fo="http://www.w3.org/1999/XSL/Format";
 declare namespace exerr="http://www.exist-db.org/xqt-errors/";
@@ -106,7 +107,7 @@ declare function lxp:segment-limit() as xs:positiveInteger {
 
 declare function lxp:check-size($scope as map(*), $limit as xs:positiveInteger) as empty-sequence() {
     if (count(subsequence($scope?segments, 1, $limit + 1)) > $limit) then
-        error(xs:QName("lxp:too-large"), "PDF exports are limited to " || $limit ||
+        error(xs:QName("lxp:too-large"), "Translation exports are limited to " || $limit ||
             " source segments per file. Download a whole-text part, a smaller section, or the displayed page.")
     else ()
 };
@@ -220,7 +221,7 @@ declare function lxp:whole-scope($segments as element(tei:seg)*, $part as item()
         let $selected := $layout[$number]
         return
             if (empty($selected)) then
-                error(xs:QName("lxp:invalid"), "That PDF part is unavailable. Reopen the export dialog.")
+                error(xs:QName("lxp:invalid"), "That export part is unavailable. Reopen the export dialog.")
             else
                 map {
                     "label": string-join(("Whole text · Part " || $number || " of " || $parts, lxp:juan-label($selected)), " · "),
@@ -233,7 +234,7 @@ declare function lxp:scope($body as element(tei:body), $params as map(*)) as map
     let $segments := $body//tei:seg[@xml:id]
     return
     if (exists($params?part) and $params?scope != "all") then
-        error(xs:QName("lxp:invalid"), "PDF parts are available for whole-text exports.")
+        error(xs:QName("lxp:invalid"), "Parts are available for whole-text exports.")
     else switch ($params?scope)
         case "all" return lxp:whole-scope($segments, $params?part, lxp:segment-limit())
         case "page" return
@@ -432,12 +433,24 @@ declare function lxp:running-header($credit as xs:string, $date as xs:string?, $
         </fo:static-content>
 };
 
+declare function lxp:document-metadata($selection as map(*), $scope as map(*), $rows as map(*)+, $params as map(*)) as map(*) {
+    map {
+        "title": (lmd:get-metadata($selection?source, "title"), $params?textid)[1],
+        "translation-title": lmd:get-metadata($selection?translation, "title"),
+        "credit": string-join(lmd:get-metadata($selection?translation, "resp") ! normalize-space(.), ", "),
+        "date": lxp:translation-date($selection?translation),
+        "scope": $scope?label,
+        "url": lxp:segment-url($rows[1]?id)
+    }
+};
+
 declare function lxp:pdf-document($selection as map(*), $scope as map(*), $rows as map(*)+, $params as map(*)) as element(fo:root) {
-    let $title := (lmd:get-metadata($selection?source, "title"), $params?textid)[1]
-    let $translation-title := lmd:get-metadata($selection?translation, "title")
-    let $credit := string-join(lmd:get-metadata($selection?translation, "resp") ! normalize-space(.), ", ")
-    let $header := lxp:running-header($credit, lxp:translation-date($selection?translation), boolean($params?include-source))
-    let $url := lxp:segment-url($rows[1]?id)
+    let $metadata := lxp:document-metadata($selection, $scope, $rows, $params)
+    let $title := $metadata?title
+    let $translation-title := $metadata?translation-title
+    let $credit := $metadata?credit
+    let $header := lxp:running-header($credit, $metadata?date, boolean($params?include-source))
+    let $url := $metadata?url
     let $bookmarks := lxp:bookmarks($selection?source/tei:text/tei:body/tei:div, $rows?segment)
     let $batch-size := 3000
     return
@@ -538,11 +551,14 @@ declare function lxp:pdf($document as element(fo:root), $fonts as element()?) as
 
 declare function lxp:export($params as map(*)) as empty-sequence() {
     response:set-header("Cache-Control", "private, no-store"),
-    try {
+    let $format := ($params?format, "pdf")[1]
+    return try {
         if (sm:id()//sm:real/sm:username = "guest") then
             error(xs:QName("lxp:unauthenticated"), "Sign in to download a translation.")
         else if (not(lu:can-create-translation-file())) then
             error(xs:QName("lxp:forbidden"), "Translation downloads require TLS membership.")
+        else if (not($format = ("pdf", "docx"))) then
+            error(xs:QName("lxp:invalid"), "Choose PDF or DOCX as the export format.")
         else
             let $selection := lxp:selection(string($params?textid), string($params?trid))
             let $scope := lxp:scope($selection?source/tei:text/tei:body, $params)
@@ -552,11 +568,16 @@ declare function lxp:export($params as map(*)) as empty-sequence() {
                 return if (empty($rows)) then
                     error(xs:QName("lxp:empty"), "There is no translation in this scope. Choose another scope or include Chinese text.")
                 else
-                    let $pdf := lxp:pdf(lxp:pdf-document($selection, $scope, $rows, $params), $config:get-config//repo:export-pdf)
-                    let $filename := replace(string-join(($params?textid, $params?trid, $params?scope, $scope?file-part), "-"), "[^A-Za-z0-9_.\-]", "_") || ".pdf"
+                    let $file :=
+                        if ($format = "docx") then
+                            docx:render(lxp:document-metadata($selection, $scope, $rows, $params), $rows, $params,
+                                upper-case(substring($lxp:commentary-background, 2)))
+                        else lxp:pdf(lxp:pdf-document($selection, $scope, $rows, $params), $config:get-config//repo:export-pdf)
+                    let $media-type := if ($format = "docx") then $docx:mime else "application/pdf"
+                    let $filename := replace(string-join(($params?textid, $params?trid, $params?scope, $scope?file-part), "-"), "[^A-Za-z0-9_.\-]", "_") || "." || $format
                     return (
                         response:set-header("Content-Disposition", 'attachment; filename="' || $filename || '"'),
-                        response:stream-binary($pdf, "application/pdf", ())
+                        response:stream-binary($file, $media-type, ())
                     )
             )
     } catch lxp:invalid { lxp:response-error(400, $err:description) }

@@ -15,6 +15,11 @@ import module namespace lu="http://hxwd.org/lib/utils" at "lib/utils.xqm";
 import module namespace toc="http://hxwd.org/lib/toc" at "lib/toc.xqm";
 import module namespace lxp="http://hxwd.org/lib/export" at "lib/export.xqm";
 
+import module namespace docx="http://hxwd.org/lib/export-docx" at "lib/export-docx.xqm";
+import module namespace compression="http://exist-db.org/xquery/compression";
+
+declare namespace w="http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+declare namespace r="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 declare namespace test="http://exist-db.org/xquery/xqsuite";
 declare namespace tei= "http://www.tei-c.org/ns/1.0";
 
@@ -268,3 +273,44 @@ declare
         toc:textid-for-seg($seg-id)
 };
 
+
+
+declare
+    %test:assertTrue
+    function tests:export-docx-package() as xs:boolean {
+        let $metadata := map {
+            "title": "原文", "translation-title": "Translation title", "credit": "A. Translator",
+            "date": "1928", "scope": "Displayed page", "url": lxp:segment-url("KR_1")
+        }
+        let $row := map {
+            "id": "KR_1", "source": "中文𠀀", "translation": "A &amp; B",
+            "heading": true(), "commentary": true()
+        }
+        let $bilingual := tests:docx-parts(docx:render($metadata, $row,
+            map { "include-source": true(), "include-segid": true() }, "F3FAF0"))
+        let $translation-only := tests:docx-parts(docx:render($metadata, $row, map {}, "F3FAF0"))
+        let $document := $bilingual("word/document.xml")
+        let $relationship := $bilingual("word/_rels/document.xml.rels")//*:Relationship
+        let $cells := $document//w:tr/w:tc
+        return
+            map:size($bilingual) = 4 and
+            name($bilingual("[Content_Types].xml")/*) = "Types" and
+            name($bilingual("_rels/.rels")/*) = "Relationships" and
+            name($bilingual("word/_rels/document.xml.rels")/*) = "Relationships" and
+            $bilingual("_rels/.rels")//*:Relationship/@Target = "word/document.xml" and
+            $bilingual("[Content_Types].xml")//*:Override/@PartName = "/word/document.xml" and
+            $relationship/@Target = $metadata?url and $relationship/@TargetMode = "External" and
+            $document//w:hyperlink/@r:id = $relationship/@Id and
+            $document//w:t = "Translation by A. Translator · 1928" and
+            count($cells) = 2 and count($cells/w:tcPr/w:shd[@w:fill = "F3FAF0"]) = 2 and
+            $cells[1]//w:t = "KR_1" and $cells[1]//w:r[w:rPr/w:b]/w:t = "中文𠀀" and
+            $cells[2]//w:t = "A &amp; B" and
+            empty($translation-only("word/document.xml")//w:tbl) and
+            $translation-only("word/document.xml")//w:t = "A &amp; B" and
+            not($translation-only("word/document.xml")//w:t = ("中文𠀀", "KR_1"))
+};
+
+declare function tests:docx-parts($archive as xs:base64Binary) as map(*) {
+    map:merge(compression:unzip($archive, compression:no-filter#3, (),
+        function($path, $type, $data, $params) { map:entry($path, $data) }, ()))
+};

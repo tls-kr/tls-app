@@ -1352,7 +1352,7 @@
         },
         "/api/export_translation": {
             "get": {
-                "summary": "Download the selected translation as a PDF",
+                "summary": "Download the selected translation as PDF or DOCX",
                 "operationId": "ah:export-translation",
                 "tags": ["api", "files"],
                 "security": [],
@@ -1360,7 +1360,8 @@
                     { "name": "textid", "in": "query", "required": true, "schema": { "type": "string" } },
                     { "name": "trid", "in": "query", "required": true, "schema": { "type": "string" } },
                     { "name": "scope", "in": "query", "required": true, "schema": { "type": "string", "enum": ["all", "page", "section"] } },
-                    { "name": "part", "in": "query", "description": "Whole-text PDF part number, starting at one", "schema": { "type": "integer", "minimum": 1 } },
+                    { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["pdf", "docx"], "default": "pdf" } },
+                    { "name": "part", "in": "query", "description": "Whole-text part number, starting at one", "schema": { "type": "integer", "minimum": 1 } },
                     { "name": "start", "in": "query", "schema": { "type": "string" } },
                     { "name": "end", "in": "query", "schema": { "type": "string" } },
                     { "name": "section", "in": "query", "schema": { "type": "string" } },
@@ -1368,12 +1369,16 @@
                     { "name": "include-segid", "in": "query", "schema": { "type": "boolean", "default": false } }
                 ],
                 "responses": {
-                    "200": { "description": "PDF attachment", "content": { "application/pdf": { "schema": { "type": "string", "format": "binary" } } } },
-                    "400": { "description": "Invalid scope or identifiers" },
+                    "200": { "description": "Translation attachment", "content": {
+                        "application/pdf": { "schema": { "type": "string", "format": "binary" } },
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": { "schema": { "type": "string", "format": "binary" } }
+                    } },
+                    "400": { "description": "Invalid format, scope, or identifiers" },
                     "401": { "description": "Sign-in required" },
                     "403": { "description": "Translation export is forbidden" },
                     "404": { "description": "Translation or source unavailable" },
-                    "422": { "description": "No translation in this scope or the scope exceeds the PDF size limit" },
+                    "422": { "description": "No translation in this scope or the scope exceeds the export size limit" },
+                    "500": { "description": "Translation export failed" },
                     "503": { "description": "PDF renderer unavailable" }
                 }
             }
