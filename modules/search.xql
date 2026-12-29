@@ -158,6 +158,10 @@ declare function src:show-item-results($map as map(*)){
 };
 
 
+declare function src:textlist-allowed() as xs:boolean {
+    sm:is-authenticated() and sm:id()//sm:real/sm:username/text() ne "guest"
+};
+
 (: search related functions :)
 (:~
 : This is called from search.html
@@ -176,7 +180,10 @@ function src:query($node as node()*, $model as map(*), $query as xs:string?, $mo
                              let $ck := tokenize($c, ":")
                              return map:entry($ck[1], $ck[2])
                            else () )
+    let $deny-textlist := $search-type = $src:textlist and not(src:textlist-allowed())
     let $hits := 
+     if ($deny-textlist) then ()
+     else
      switch($search-type)
      case $src:search-texts 
      case $src:search-one-text
@@ -464,12 +471,15 @@ return
  <h1 id="search-results-top">Searching in <strong>{$st}</strong>{if (string-length($map?textid) > 0) then " for " || lu:get-title($map?textid) else ()} for <mark class="chn-font">{$map?query} </mark> </h1>
 ) else
  if ($map?search-type = $src:textlist) then
-   let $count := count($map?hits)
-   return 
-   if($count >0) then
-    <h1 id="search-results-top">Catalog  {if (count(map:keys($map?cat)) > 0) then "excerpt for subcategory " || string-join(for $c in map:keys($map?cat) return lmd:cat-title($map?cat?($c)), " / ") else ()}
-    <span>({$count} items)</span> </h1>
-   else src:textlist-doc()
+   if (not(src:textlist-allowed())) then
+    <h1 id="search-results-top">Text list</h1>
+   else
+    let $count := count($map?hits)
+    return 
+    if($count >0) then
+     <h1 id="search-results-top">Catalog  {if (count(map:keys($map?cat)) > 0) then "excerpt for subcategory " || string-join(for $c in map:keys($map?cat) return lmd:cat-title($map?cat?($c)), " / ") else ()}
+     <span>({$count} items)</span> </h1>
+    else src:textlist-doc()
  else
 <div id="search-results-top">
 <h1>Searching in <strong>{$st}</strong> for <mark class="chn-font">{$map?query}</mark></h1>
@@ -850,6 +860,9 @@ doc($config:tls-texts-taxonomy)//tei:category[@xml:id=$cat]/tei:catDesc/text()
 };
 
 declare function src:facets($node as node()*, $model as map(*), $query as xs:string?, $mode as xs:string?, $search-type as xs:string?, $textid as xs:string?){
+ if ($search-type = $src:textlist and not(src:textlist-allowed())) then
+  <div class="col-md-3" id="facets"/>
+ else (
  (: query=國語&start=1&search-type=1&textid=KR2o0001&mode=# :)
   let $umode := if (string-length($mode) > 0) then "&amp;mode="||$mode else ""
   , $utextid := if (string-length($textid) > 0) then "&amp;textid="||$textid else ""
@@ -927,7 +940,7 @@ declare function src:facets($node as node()*, $model as map(*), $query as xs:str
          default return 
          <div class="col-md-1">
          </div>
-        
+ )
 };
 
 (: apply the filter to the result set 
@@ -1061,7 +1074,10 @@ let $query := $model?query
      try {
      src:show-text-results(map{"p" : $p, "nav": $nav, "hits": $hits, "start" : $start, "resno" : $resno, "q1" : $q1, "query": $query, "search-type" : $search-type }) } catch * {()}
     case $src:textlist return 
-     src:show-catalog-results($model)
+     if (src:textlist-allowed()) then
+      src:show-catalog-results($model)
+     else
+      <div class="alert alert-warning">The complete list of texts is only available to logged-in users. Please log in to access it.</div>
     case $src:search-field return
      src:show-field-results(map{"hits": $model?hits, "map":$map, "query" : $query, "search-type" : $search-type, "type" : $type, "start" : $start, "resno" : $resno})
     case $src:search-dic return
@@ -1252,7 +1268,8 @@ declare function src:show-tab-results($map as map(*)){
 };
 
 declare function src:textlist($cat as map(*)?){
- if (count(map:keys($cat)) > 0) then 
+ if (not(src:textlist-allowed())) then ()
+ else if (count(map:keys($cat)) > 0) then 
   let $hit-res := collection($config:tls-texts-root)//tei:TEI//tei:body
   return
   src:facets-filter-hits($hit-res, $cat) 

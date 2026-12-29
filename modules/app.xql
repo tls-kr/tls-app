@@ -31,7 +31,7 @@ import module namespace wd="http://hxwd.org/wikidata" at "wikidata.xql";
 import module namespace ly="http://hxwd.org/layout" at "layout.xql"; 
 import module namespace log="http://hxwd.org/log" at "log.xql";
 import module namespace src="http://hxwd.org/search" at "search.xql";
-import module namespace sgn="http://hxwd.org/signup" at "signup.xql"; 
+(:import module namespace sgn="http://hxwd.org/signup" at "signup.xql";  :)
 import module namespace tu="http://hxwd.org/utils" at "tlsutils.xql";
 
 import module namespace lu="http://hxwd.org/lib/utils" at "lib/utils.xqm";
@@ -1326,7 +1326,7 @@ if ($user = 'guest' and $context = ('index', 'signup')) then () else
                                 Browse
                             </a>
                             <div class="dropdown-menu" aria-labelledby="navbarDropdown">
-                                <a class="dropdown-item" href="search.html?search-type=12">Texts</a>
+                                {if (src:textlist-allowed()) then <a class="dropdown-item" href="search.html?search-type=12">Texts</a> else ()}
                                 <a class="dropdown-item" href="browse.html?type=concept">Concepts</a>
                                 <a class="dropdown-item" href="browse.html?type=taxchar">Characters</a>
                                 <a class="dropdown-item" href="browse.html?type=taxword">Words</a>
@@ -1429,7 +1429,7 @@ function app:review($node as node()*, $model as map(*), $type as xs:string, $iss
   case "gloss" return lrv:review-gloss()
   case "special" return lrv:review-special($issue)
   case "request" return lrv:review-request()
-  case "user" return sgn:review()
+(:  case "user" return sgn:review() :)
   default return ""
 };
 

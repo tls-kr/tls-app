@@ -24,7 +24,7 @@ import module namespace tu     ="http://hxwd.org/utils"   at "tlsutils.xql";
 import module namespace dialogs="http://hxwd.org/dialogs" at "dialogs.xql";
 import module namespace wd     ="http://hxwd.org/wikidata"        at "wikidata.xql";
 import module namespace bib    ="http://hxwd.org/biblio"          at "biblio.xql";
-import module namespace sgn    ="http://hxwd.org/signup"          at "signup.xql";
+(:import module namespace sgn    ="http://hxwd.org/signup"          at "signup.xql"; :)
 import module namespace txc    ="http://hxwd.org/text-crit"       at "text-crit.xql";
 import module namespace lli    ="http://hxwd.org/lib/link-items"  at "lib/link-items.xqm";
 import module namespace lsi    ="http://hxwd.org/special-interest" at "lib/special-interest.xqm";
@@ -567,9 +567,10 @@ declare function ah:wd-save-qitem($r as map(*))                      { wd:save-q
 declare function ah:wd-search($r as map(*))                          { wd:search(ah:request-params()) };
 
 (: sgn: * :)
+(:
 declare function ah:sgn-approve($r as map(*))                        { sgn:approve(ah:request-params()) };
 declare function ah:sgn-send-reminder-mail($r as map(*))             { sgn:send-reminder-mail(ah:request-params()) };
-
+:)
 (: ltr: * :)
 declare function ah:ltr-approve($r as map(*))                        { ltr:approve(ah:request-params()) };
 declare function ah:ltr-delete-translation($r as map(*))             { ltr:delete-translation(ah:request-params()) };
